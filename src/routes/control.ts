@@ -474,12 +474,26 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
 
     let amount = remaining;
     if (body.amount !== undefined) {
-      amount = Number(body.amount);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
+      const requested = Number(body.amount);
+      if (!Number.isFinite(requested) || requested <= 0) {
         return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
       }
-      if (!fitsDigits(amount, digits.amountDigits)) {
+      if (!fitsDigits(requested, digits.amountDigits)) {
         return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
+      }
+      // 残量との比較は数量の格子の上で行う。倍精度の残量は部分約定を重ねると正確な値から
+      // ずれ（`0.3 − 0.1 = 0.19999999999999998`、`9000.3 − 0.1 = 9000.199999999999`）、
+      // 素の `requested > remaining` では**残量ちょうどの数量が「残量超過」で断られていた**。
+      // 格子の半単位より近ければ残量ちょうどとみなして残量そのものを約定させ（`fillOrder` が
+      // 全約定として扱う）、半単位以上大きいときだけ超過として断る（`docs/fidelity.md` の
+      // 「control の fill / tick 検証」節）。
+      const halfUnit = 0.5 * 10 ** -digits.amountDigits;
+      if (Math.abs(requested - remaining) < halfUnit) {
+        amount = remaining;
+      } else if (requested > remaining) {
+        return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
+      } else {
+        amount = requested;
       }
     }
 
