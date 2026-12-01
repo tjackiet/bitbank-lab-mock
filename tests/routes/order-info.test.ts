@@ -441,8 +441,50 @@ describe("average_price rounding", () => {
   );
 
   /**
+   * 「ちょうど半分」とみなす幅は 0.25 価格単位で頭打ちにする（同じ節）。相対 `2^-46` のままだと、
+   * 平均が `2^45` 価格単位（約 3.5e13）に届いたところで幅が 0.5 になり、**価格単位に乗った平均まで
+   * 1 つ上へ切り上げていた**（`2^45` 円で 0.5 BTC → `"35184372088833"`）。状態は手で置く
+   * （この価格では拘束額が残高の検査に掛かるので、全約定の売りにする）。
+   */
+  it.each([
+    { notional: 2 ** 44, executed: 0.5, average: "35184372088832" },
+    { notional: 2 ** 45, executed: 1, average: "35184372088832" },
+    // 小数部 0.125 は半分から遠いので、頭打ちの幅（0.25）の外で切り捨てる。
+    { notional: 2 ** 45 + 0.125, executed: 1, average: "35184372088832" },
+    // 大きい側は変わらない。
+    { notional: 2 ** 45 + 0.75, executed: 1, average: "35184372088833" },
+  ])(
+    "平均 $notional / $executed は $average（大きな価格）",
+    async ({ notional, executed, average }) => {
+      const { fastify } = await build(
+        buildState({
+          balances: { jpy: 0, btc: 0 },
+          orders: [
+            buildOrder({
+              id: "1",
+              side: "sell",
+              price: 2 ** 45,
+              startAmount: executed,
+              executedAmount: executed,
+              executedNotional: notional,
+              status: "FULLY_FILLED",
+            }),
+          ],
+        }),
+      );
+      const res = await fastify.inject({
+        method: "GET",
+        url: "/v1/user/spot/order?pair=btc_jpy&order_id=1",
+      });
+      const body = res.json() as Envelope<OrderBody>;
+      expect(body.data.average_price).toBe(average);
+    },
+  );
+
+  /**
    * `docs/fidelity.md` の同じ節が書く保証: 平均が価格単位に乗らないとき、
-   * `executed_amount × average_price` と約定代金の差は `executed_amount × 価格単位 × 0.5` 以下。
+   * `executed_amount × average_price` と約定代金の差は `executed_amount × 価格単位 × 0.5` 以下
+   * （半分の取り違えが起きる大きな注文を除く。同じ節）。
    * 約定代金は手で計算した値（100 × 0.5 + 101 × 0.5 = 100.5）と比べる。
    */
   it("keeps the product within half a price unit on partial fills", async () => {
