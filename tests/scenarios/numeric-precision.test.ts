@@ -111,11 +111,11 @@ describe("格子に載った量の部分約定を重ねても、数量の文字�
                 );
                 // 原則は四捨五入の 1 つだけ。ちょうど半分と、倍精度で半分と区別できない帯
                 // （大きな約定量で起きる）だけ隣も受ける（`acceptableAverages()`）。
-                const accepted = acceptableAverages(notional, executed, PRICE_DIGITS);
-                expect(
-                  accepted,
-                  `average ${o.average_price} vs ${accepted.map((u) => formatDec(u, PRICE_DIGITS))}`,
-                ).toContain(parseDec(o.average_price as string));
+                // 文字列で比べる（数値で比べると "1000.0" のような桁の誤りが通る）。
+                const accepted = acceptableAverages(notional, executed, PRICE_DIGITS).map((u) =>
+                  formatDec(u, PRICE_DIGITS),
+                );
+                expect(accepted, `average ${o.average_price}`).toContain(o.average_price);
                 return o;
               };
 
