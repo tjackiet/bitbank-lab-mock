@@ -69,6 +69,13 @@ export type OrderShape = {
 const AVERAGE_HALF_TOLERANCE = 2 ** -46;
 
 /**
+ * 「ちょうど半分」とみなす幅の上限（価格単位）。相対 `2^-46` の幅は平均が `2^44` 価格単位を
+ * 超えると 0.25 を超え、`2^45` で 0.5 に届いて**価格単位に乗った平均まで切り上げてしまう**ので、
+ * ここで頭打ちにする。小数部が 0.25 未満の平均は、どれほど大きくても切り上げない。
+ */
+const AVERAGE_HALF_MAX_BAND = 0.25;
+
+/**
  * 平均約定価格（約定代金 ÷ 約定量）を価格桁へ**四捨五入**する。約定が無ければ割らずに `"0"`
  * （`docs/fidelity.md` の「平均約定価格の丸め」節）。
  *
@@ -83,6 +90,8 @@ const AVERAGE_HALF_TOLERANCE = 2 ** -46;
  * 約定量が `a` 単位なら、半分でない平均は半分から少なくとも `1 / (2a)` 価格単位離れているので、
  * 取り違えるのは `a × 平均（価格単位）` が `2^45`（約 3.5e13）を超えるときだけ
  * （btc_jpy の 500 万円なら、1 注文で 700 BTC を超える量を半端な平均で約定させた場合）。
+ * 幅は `AVERAGE_HALF_MAX_BAND`（0.25 価格単位）で頭打ちにするので、取り違えて切り上げるのは
+ * 小数部が 0.25 以上の平均に限られる。
  * 非有限・負の値（壊れた状態）は改訂前と同じく `toFixed` に任せる。
  */
 export function formatAveragePrice(o: OrderRecord): string {
@@ -92,7 +101,8 @@ export function formatAveragePrice(o: OrderRecord): string {
   const scaled = average * 10 ** digits;
   if (!Number.isFinite(scaled) || scaled < 0) return formatPrice(o.pair, average);
   const floor = Math.floor(scaled);
-  const roundsUp = scaled - floor >= 0.5 - scaled * AVERAGE_HALF_TOLERANCE;
+  const band = Math.min(scaled * AVERAGE_HALF_TOLERANCE, AVERAGE_HALF_MAX_BAND);
+  const roundsUp = scaled - floor >= 0.5 - band;
   return formatFixed((roundsUp ? floor + 1 : floor) / 10 ** digits, digits);
 }
 
