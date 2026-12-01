@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TradeRecord } from "../../src/engine/state.ts";
 import { buildState, buildTrade } from "../engine/helpers.ts";
 import { fcParams } from "../fc-params.ts";
-import { setupBuildTestServer } from "./helpers.ts";
+import { setupBuildTestServer, withTestServer } from "./helpers.ts";
 import { tradeShape, UNIMPLEMENTED_TRADE_FIELDS } from "./official-fields.ts";
 
 describe("GET /v1/user/spot/trade_history", () => {
@@ -324,7 +324,6 @@ describe("trade_history は from_id / end_id を持たない（未確定。公�
  * 生成順と時刻の順も揃えない（実時刻モードの tick は過去の足を流し直せるので起きる）。
  */
 describe("trade_history の絞り込みと並びは参照実装と一致する", () => {
-  const build = setupBuildTestServer();
   const BASE = Date.parse("2026-01-01T00:00:00.000Z");
   const PAIRS = ["btc_jpy", "xrp_jpy"] as const;
   const MAX = 1000;
@@ -361,46 +360,49 @@ describe("trade_history の絞り込みと並びは参照実装と一致する",
               executedAt: new Date(BASE + t.at * 1000).toISOString(),
             }),
           );
-          const { fastify } = await build(buildState({ trades }));
-          for (const q of queries) {
-            const params = new URLSearchParams();
-            if (q.pair !== undefined) params.set("pair", q.pair);
-            if (q.count !== undefined) params.set("count", String(q.count));
-            if (q.order_id !== undefined) params.set("order_id", String(q.order_id));
-            if (q.order !== undefined) params.set("order", q.order);
-            // 時刻は秒の格子に載せた値と、その 1 ミリ秒前後を混ぜる（境界を含むかを見る）。
-            const ms = (k: number) => BASE + k * 1000 + (k % 3) - 1;
-            if (q.since !== undefined) params.set("since", String(ms(q.since)));
-            if (q.end !== undefined) params.set("end", String(ms(q.end)));
+          await withTestServer(buildState({ trades }), {}, {}, async ({ fastify }) => {
+            for (const q of queries) {
+              const params = new URLSearchParams();
+              if (q.pair !== undefined) params.set("pair", q.pair);
+              if (q.count !== undefined) params.set("count", String(q.count));
+              if (q.order_id !== undefined) params.set("order_id", String(q.order_id));
+              if (q.order !== undefined) params.set("order", q.order);
+              // 時刻は秒の格子に載せた値と、その 1 ミリ秒前後を混ぜる（境界を含むかを見る）。
+              const ms = (k: number) => BASE + k * 1000 + (k % 3) - 1;
+              if (q.since !== undefined) params.set("since", String(ms(q.since)));
+              if (q.end !== undefined) params.set("end", String(ms(q.end)));
 
-            let expected = trades;
-            if (q.pair !== undefined) expected = expected.filter((t) => t.pair === q.pair);
-            if (q.order_id !== undefined) {
-              expected = expected.filter((t) => t.orderId === String(q.order_id));
-            }
-            if (q.since !== undefined) {
-              expected = expected.filter((t) => Date.parse(t.executedAt) >= ms(q.since as number));
-            }
-            if (q.end !== undefined) {
-              expected = expected.filter((t) => Date.parse(t.executedAt) <= ms(q.end as number));
-            }
-            if (q.order !== "asc") expected = [...expected].reverse();
-            if (q.count !== undefined) expected = expected.slice(0, Math.min(q.count, MAX));
+              let expected = trades;
+              if (q.pair !== undefined) expected = expected.filter((t) => t.pair === q.pair);
+              if (q.order_id !== undefined) {
+                expected = expected.filter((t) => t.orderId === String(q.order_id));
+              }
+              if (q.since !== undefined) {
+                expected = expected.filter(
+                  (t) => Date.parse(t.executedAt) >= ms(q.since as number),
+                );
+              }
+              if (q.end !== undefined) {
+                expected = expected.filter((t) => Date.parse(t.executedAt) <= ms(q.end as number));
+              }
+              if (q.order !== "asc") expected = [...expected].reverse();
+              if (q.count !== undefined) expected = expected.slice(0, Math.min(q.count, MAX));
 
-            const res = await fastify.inject({
-              method: "GET",
-              url: `/v1/user/spot/trade_history?${params}`,
-            });
-            const body = res.json() as {
-              success: number;
-              data: { trades: { trade_id: number }[] };
-            };
-            expect(body.success, params.toString()).toBe(1);
-            expect(
-              body.data.trades.map((t) => t.trade_id),
-              params.toString(),
-            ).toEqual(expected.map((t) => Number(t.tradeId)));
-          }
+              const res = await fastify.inject({
+                method: "GET",
+                url: `/v1/user/spot/trade_history?${params}`,
+              });
+              const body = res.json() as {
+                success: number;
+                data: { trades: { trade_id: number }[] };
+              };
+              expect(body.success, params.toString()).toBe(1);
+              expect(
+                body.data.trades.map((t) => t.trade_id),
+                params.toString(),
+              ).toEqual(expected.map((t) => Number(t.tradeId)));
+            }
+          });
         },
       ),
       fcParams(60),
