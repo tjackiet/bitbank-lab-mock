@@ -2,7 +2,6 @@ import {
   divRoundHalfUp,
   formatDec,
   fromScaled,
-  isExactHalf,
   mul,
   parseDec,
   truncTo,
@@ -254,17 +253,42 @@ export function expectedAveragePrice(o: ModelOrder): string {
   return formatDec(divRoundHalfUp(o.notional, o.executed, digits), digits);
 }
 
-/** 平均がちょうど価格桁の半分に当たるか（四捨五入の向きが問われる場合）。 */
-export function averageIsExactHalf(o: ModelOrder): boolean {
-  if (o.executed === 0n) return false;
-  return isExactHalf(o.notional, o.executed, PAIR_SPECS[o.pair].priceDigits);
+/**
+ * 平均約定価格（約定代金 ÷ 約定量）として受ける値。原則は四捨五入した 1 つだけで、次の 2 つの
+ * 場合だけ隣も受ける。
+ *
+ * - **ちょうど半分**: `KNOWN_BUGS.averagePriceHalfDown` の間は、小さい側も受ける
+ * - **半分から平均の `2^-46` 倍以内（ちょうど半分を除く）**: 実装は約定代金と約定量を倍精度で
+ *   割る（`docs/fidelity.md` の「平均約定価格の丸め」節: 内部は倍精度のまま）。この帯では
+ *   10 進の平均と倍精度の商が半分の別の側に落ち得るので、両隣を受ける。例: 3355.4431 BTC を
+ *   1 億円、3355.4432 BTC を 99,999,999 円で約定させると、10 進の平均は 99,999,999.4999999925… で
+ *   四捨五入は 99,999,999 だが、倍精度の商はちょうど 99,999,999.5 になる。帯に入るのは、
+ *   約定量の単位数 × 平均（価格単位）が `2^45` を超えるときだけ
+ */
+export function acceptableAverages(notional: Units, executed: Units, digits: number): Units[] {
+  const nearest = divRoundHalfUp(notional, executed, digits);
+  const step = fromScaled(1n, digits);
+  const scale = 10n ** BigInt(digits);
+  // x = 平均 × 10^digits = notional × scale / executed。r = 2 × (notional × scale mod executed) と
+  // おくと、x の小数部と半分の距離は |r − executed| / (2 × executed)。
+  const r = (2n * notional * scale) % (2n * executed);
+  const gap = r > executed ? r - executed : executed - r;
+  if (gap === 0n) {
+    return KNOWN_BUGS.averagePriceHalfDown ? [nearest, nearest - step] : [nearest];
+  }
+  // 距離 ≤ x × 2^-46  ⇔  gap × 2^46 ≤ 2 × notional × scale
+  if (gap * 2n ** 46n <= 2n * notional * scale) {
+    // 半分より下なら四捨五入は切り下げなので上も、上なら切り上げなので下も受ける。
+    return [nearest, r < executed ? nearest + step : nearest - step];
+  }
+  return [nearest];
 }
 
-/** ちょうど半分のとき、小さい側へ倒した平均（`averageIsExactHalf` が真のときだけ意味を持つ）。 */
-export function averagePriceRoundedDown(o: ModelOrder): string {
+/** 注文の平均約定価格として受ける文字列（`acceptableAverages()`）。未約定は `"0"` だけ。 */
+export function acceptableAveragePrices(o: ModelOrder): string[] {
+  if (o.executed === 0n) return ["0"];
   const digits = PAIR_SPECS[o.pair].priceDigits;
-  const up = divRoundHalfUp(o.notional, o.executed, digits);
-  return formatDec(up - fromScaled(1n, digits), digits);
+  return acceptableAverages(o.notional, o.executed, digits).map((u) => formatDec(u, digits));
 }
 
 /**

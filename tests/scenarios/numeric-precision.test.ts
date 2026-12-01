@@ -5,17 +5,15 @@ import { buildState } from "../engine/helpers.ts";
 import { fcParams } from "../fc-params.ts";
 import { setupBuildTestServer, withTestServer } from "../routes/helpers.ts";
 import {
-  divRoundHalfUp,
   formatDec,
   fromScaled,
-  isExactHalf,
   mul,
   parseDec,
   toNumber,
   truncTo,
   type Units,
 } from "./exact-decimal.ts";
-import { KNOWN_BUGS } from "./read-model.ts";
+import { acceptableAverages, KNOWN_BUGS } from "./read-model.ts";
 
 /**
  * 数値の正確さ。数量・価格は倍精度で持ち、応答の文字列だけを桁に揃える作り
@@ -111,14 +109,13 @@ describe("格子に載った量の部分約定を重ねても、数量の文字�
                 expect(o.remaining_amount, "remaining").toBe(
                   formatDec(start - executed, AMOUNT_DIGITS),
                 );
-                const avg = divRoundHalfUp(notional, executed, PRICE_DIGITS);
-                const half = isExactHalf(notional, executed, PRICE_DIGITS);
-                const gotAvg = parseDec(o.average_price as string);
+                // 原則は四捨五入の 1 つだけ。ちょうど半分と、倍精度で半分と区別できない帯
+                // （大きな約定量で起きる）だけ隣も受ける（`acceptableAverages()`）。
+                const accepted = acceptableAverages(notional, executed, PRICE_DIGITS);
                 expect(
-                  gotAvg === avg ||
-                    (KNOWN_BUGS.averagePriceHalfDown && half && gotAvg === avg - px(1n)),
-                  `average ${o.average_price} vs ${formatDec(avg, PRICE_DIGITS)}`,
-                ).toBe(true);
+                  accepted,
+                  `average ${o.average_price} vs ${accepted.map((u) => formatDec(u, PRICE_DIGITS))}`,
+                ).toContain(parseDec(o.average_price as string));
                 return o;
               };
 
@@ -396,7 +393,7 @@ describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () =
  * 要求額ちょうどの残高（`docs/fidelity.md` の「拘束額」節）。
  *
  * 残高を要求額 `price × amount × 1.0012` の 10 進の値ちょうどに置く（15 桁以内なので倍精度へ
- * 往復しても値は変わらない）。`free_amount` はその額ちょうどを出す。
+ * 往復しても値は変わらない）。`free_amount` はそれを表示桁へ切り捨てた値を出す。
  *
  * **発注が通るとは限らない**——同じ節が書くとおり、ガードは倍精度で比べるので、倍精度の要求額が
  * 1 ulp 大きければ `60001` で断られる（Phase 2 まで直さないと決めた挙動）。ここで固定するのは

@@ -8,7 +8,6 @@ import { fcParams } from "../fc-params.ts";
 import { buildTestServer } from "../routes/helpers.ts";
 import {
   closeTo,
-  divRoundHalfUp,
   formatDec,
   fromScaled,
   mul,
@@ -17,9 +16,9 @@ import {
   type Units,
 } from "./exact-decimal.ts";
 import {
+  acceptableAveragePrices,
+  acceptableAverages,
   assetDigits,
-  averageIsExactHalf,
-  averagePriceRoundedDown,
   ExactModel,
   expectedAssetAmounts,
   expectedOrder,
@@ -233,18 +232,14 @@ function errBody(code: number) {
 }
 
 /**
- * 平均約定価格がちょうど価格桁の半分に当たるとき、実装は倍精度の割り算で丸めるので
- * 小さい側へ倒れることがある（`docs/fidelity.md` の「平均約定価格の丸め」節）。ここでは
- * 半分のときに限り小さい側も受け、**それ以外は四捨五入の値と完全に一致**させる。
+ * 平均約定価格は `acceptableAveragePrices()` が受ける値のどれか（原則は四捨五入の 1 つだけで、
+ * ちょうど半分と、倍精度で半分と区別できない帯だけ隣も受ける）。**それ以外のフィールドは
+ * 完全に一致**させる。
  */
 function orderMatches(actual: unknown, m: ModelOrder): void {
   const expected = expectedOrder(m);
   const a = actual as Json;
-  if (
-    KNOWN_BUGS.averagePriceHalfDown &&
-    averageIsExactHalf(m) &&
-    a?.average_price === averagePriceRoundedDown(m)
-  ) {
+  if (acceptableAveragePrices(m).includes(a?.average_price as string)) {
     expected.average_price = a.average_price;
   }
   expect(a, `order ${m.id}`).toEqual(expected);
@@ -295,7 +290,8 @@ function assetMatches(a: Json, m: ExactModel): void {
       const want = parseDec(expected[`${key}_amount`]);
       const got = parseDec(actual[key] as string);
       if (exact[key] !== 0n && (got - want === step || want - got === step)) {
-        expected[`${key}_amount`] = actual[key] as string;
+        // 受けるのは値だけで、文字列は表示桁で組み立て直す（桁の数の誤りは通さない）。
+        expected[`${key}_amount`] = formatDec(got, digits);
       }
     }
     // free は受けた onhand と locked の差を、表示桁で組み立て直す（桁の数も見る）。
@@ -607,13 +603,9 @@ async function checkAll(h: Harness): Promise<void> {
         0n,
       );
       const digits = PAIR_SPECS[o.pair].priceDigits;
-      const avg = divRoundHalfUp(notional, executed, digits);
+      // `orderMatches` と同じ扱い（`acceptableAverages()`）。
       const got = parseDec(rest.average_price as string);
-      // ちょうど半分のときだけ小さい側も受ける（`orderMatches` と同じ扱い）。
-      const half = KNOWN_BUGS.averagePriceHalfDown && averageIsExactHalf(o);
-      expect(got === avg || (half && got === avg - fromScaled(1n, digits)), `avg ${o.id}`).toBe(
-        true,
-      );
+      expect(acceptableAverages(notional, executed, digits), `avg ${o.id}`).toContain(got);
     } else {
       expect(rest.average_price).toBe("0");
     }
