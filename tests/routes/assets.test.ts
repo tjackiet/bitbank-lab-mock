@@ -300,9 +300,19 @@ describe("残高の桁は切り捨て", () => {
   // **切り捨ては倍精度の塵に弱い。** 四捨五入なら吸収されていた塵が、切り捨てでは
   // 表示桁を 1 つ下げる。`50 × 0.575 × 1.0012` は数学的に 28.7845 ちょうどだが
   // 倍精度では 28.784499999999998 で、素朴に切り捨てると 28.7844 になる。
-  // `toMinimumUnits()` が `toPrecision(15)` で寄せてから桁を合わせることを見る。
+  // `toMinimumUnits()` が塵（格子点の手前の、本物の端数より細かいずれ）を格子点へ戻すことを見る。
   it("倍精度の塵で表示桁が 1 つ下がらない", async () => {
     expect(await lockedJpy(50, 0.575)).toBe("28.7845");
+  });
+
+  /**
+   * 改訂前の `toPrecision(15)` で寄せる方式が外れた 2 方向（`docs/fidelity.md` の「残高の桁」節）。
+   *
+   * - 正確な値が 15 桁を超える: `4999999 × 2.1667 × 1.0012 = 10846498.03069996`。有効桁を
+   *   15 桁へ削ると `10846498.0307000` に丸まり、切り捨てても `10846498.0307` になっていた
+   */
+  it("正確な値が 15 桁を超えても切り上げない", async () => {
+    expect(await lockedJpy(4_999_999, 2.1667)).toBe("10846498.0306");
   });
 
   // 5 桁目が 5 以上でも切り上げないことを、大きさの違う 3 例で見る。
@@ -397,5 +407,32 @@ describe("資産の金額の端の値", () => {
     expect(assets.find((a) => a.asset === "btc")?.onhand_amount).toBe(
       "1000000000000000000000.00000000",
     );
+  });
+});
+
+/**
+ * 改訂前の `toPrecision(15)` で寄せる方式が外れたもう 1 方向（`docs/fidelity.md` の「残高の桁」節）。
+ * 塵を落とす幅が値の桁数で決まり途中の値の大きさを見ないので、`126.0936 − 56.0426 − 60.0510` の
+ * 倍精度 `9.999999999999986` が `9.99999999` になっていた（売りを 2 回約定させた xrp の残高）。
+ */
+describe("約定で減った残高の塵", () => {
+  const build = setupBuildTestServer();
+
+  /**
+   * どちらも横断のプロパティテストが見つけた形（売りの約定で残高が減った xrp）。2 つ目は結果
+   * （4.4873）に比例する幅では拾えない——ずれは途中の値 82 の ulp の大きさを持つ。
+   */
+  it.each([
+    { before: [126.0936, 56.0426, 60.051], float: 9.999999999999986, want: "10.00000000" },
+    { before: [82.5987, 78.1114], float: 4.4872999999999905, want: "4.48730000" },
+  ])("約定で積み上がった残高の塵で表示桁が 1 つ下がらない（$want）", async (c) => {
+    const xrp = c.before.slice(1).reduce((acc, x) => acc - x, c.before[0] as number);
+    expect(xrp).toBe(c.float);
+    const { fastify } = await build(buildState({ balances: { jpy: 0, xrp } }));
+    const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
+    const body = res.json() as {
+      data: { assets: Array<{ asset: string; onhand_amount: string }> };
+    };
+    expect(body.data.assets.find((a) => a.asset === "xrp")?.onhand_amount).toBe(c.want);
   });
 });
