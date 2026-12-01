@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 import { buildState } from "../engine/helpers.ts";
 import { fcParams } from "../fc-params.ts";
-import { setupBuildTestServer } from "../routes/helpers.ts";
+import { setupBuildTestServer, withTestServer } from "../routes/helpers.ts";
 import {
   divRoundHalfUp,
   formatDec,
@@ -68,8 +68,6 @@ const priceArb = fc.oneof(
 );
 
 describe("格子に載った量の部分約定を重ねても、数量の文字列は正確に合う", () => {
-  const build = setupBuildTestServer();
-
   it("executed_amount / remaining_amount / 約定の合計 / average_price", async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -83,84 +81,86 @@ describe("格子に載った量の部分約定を重ねても、数量の文字�
           const start = amt(startUnits);
           const price = px(priceUnits);
           // 売りの指値なら必要なのは base（btc）だけで、jpy の大きさに依らない。
-          const { fastify } = await build(
+          await withTestServer(
             buildState({ balances: { jpy: 0, btc: toNumber(start) }, lastTickAt: START }),
             {},
             { controlEnabled: true, fillMode: "manual", clockMode: "virtual" },
+            async ({ fastify }) => {
+              const placed = await call(fastify, "POST", "/v1/user/spot/order", {
+                pair: "btc_jpy",
+                side: "sell",
+                type: "limit",
+                amount: formatDec(start, AMOUNT_DIGITS),
+                price: formatDec(price, PRICE_DIGITS),
+              });
+              expect(placed.body.success, JSON.stringify(placed.body)).toBe(1);
+              const id = (placed.body.data as Json).order_id as number;
+              expect((placed.body.data as Json).start_amount).toBe(formatDec(start, AMOUNT_DIGITS));
+              expect((placed.body.data as Json).price).toBe(formatDec(price, PRICE_DIGITS));
+
+              let executed = 0n;
+              let notional = 0n;
+              const check = async () => {
+                const got = await call(
+                  fastify,
+                  "GET",
+                  `/v1/user/spot/order?pair=btc_jpy&order_id=${id}`,
+                );
+                const o = got.body.data as Json;
+                expect(o.executed_amount, "executed").toBe(formatDec(executed, AMOUNT_DIGITS));
+                expect(o.remaining_amount, "remaining").toBe(
+                  formatDec(start - executed, AMOUNT_DIGITS),
+                );
+                const avg = divRoundHalfUp(notional, executed, PRICE_DIGITS);
+                const half = isExactHalf(notional, executed, PRICE_DIGITS);
+                const gotAvg = parseDec(o.average_price as string);
+                expect(
+                  gotAvg === avg ||
+                    (KNOWN_BUGS.averagePriceHalfDown && half && gotAvg === avg - px(1n)),
+                  `average ${o.average_price} vs ${formatDec(avg, PRICE_DIGITS)}`,
+                ).toBe(true);
+                return o;
+              };
+
+              for (const [n, improve] of parts) {
+                const remaining = start - executed;
+                if (remaining <= amt(1n)) break;
+                const units = remaining / amt(1n);
+                const fill = amt(1n + (n % (units - 1n)));
+                // 売りは指値以上で約定できる。改善幅を変えて平均を価格の格子から外す。
+                const at = price + px(BigInt(improve));
+                const res = await call(fastify, "POST", `/_control/orders/${id}/fill`, {
+                  amount: formatDec(fill, AMOUNT_DIGITS),
+                  price: formatDec(at, PRICE_DIGITS),
+                });
+                expect(res.status, JSON.stringify(res.body)).toBe(200);
+                expect((res.body.trade as Json).amount).toBe(formatDec(fill, AMOUNT_DIGITS));
+                executed += fill;
+                notional += mul(at, fill);
+                await check();
+              }
+
+              // 最後に残量を全部約定させる。残量ちょうどを数量で渡す（直すまでは省く）。
+              const remaining = start - executed;
+              const body: Json = KNOWN_BUGS.fillExactRemainingRejected
+                ? {}
+                : { amount: formatDec(remaining, AMOUNT_DIGITS) };
+              const last = await call(fastify, "POST", `/_control/orders/${id}/fill`, body);
+              expect(last.status, JSON.stringify(last.body)).toBe(200);
+              expect((last.body.trade as Json).amount).toBe(formatDec(remaining, AMOUNT_DIGITS));
+              executed += remaining;
+              notional += mul(price, remaining);
+              const final = await check();
+              expect(final.status).toBe("FULLY_FILLED");
+              expect(final.remaining_amount).toBe("0.0000");
+
+              // 約定の合計は応答の文字列どうしで start_amount に一致する。
+              const history = await call(fastify, "GET", "/v1/user/spot/trade_history?order=asc");
+              const trades = (history.body.data as { trades: Json[] }).trades;
+              const sum = trades.reduce((acc, t) => acc + parseDec(t.amount as string), 0n);
+              expect(formatDec(sum, AMOUNT_DIGITS)).toBe(final.start_amount);
+            },
           );
-          const placed = await call(fastify, "POST", "/v1/user/spot/order", {
-            pair: "btc_jpy",
-            side: "sell",
-            type: "limit",
-            amount: formatDec(start, AMOUNT_DIGITS),
-            price: formatDec(price, PRICE_DIGITS),
-          });
-          expect(placed.body.success, JSON.stringify(placed.body)).toBe(1);
-          const id = (placed.body.data as Json).order_id as number;
-          expect((placed.body.data as Json).start_amount).toBe(formatDec(start, AMOUNT_DIGITS));
-          expect((placed.body.data as Json).price).toBe(formatDec(price, PRICE_DIGITS));
-
-          let executed = 0n;
-          let notional = 0n;
-          const check = async () => {
-            const got = await call(
-              fastify,
-              "GET",
-              `/v1/user/spot/order?pair=btc_jpy&order_id=${id}`,
-            );
-            const o = got.body.data as Json;
-            expect(o.executed_amount, "executed").toBe(formatDec(executed, AMOUNT_DIGITS));
-            expect(o.remaining_amount, "remaining").toBe(
-              formatDec(start - executed, AMOUNT_DIGITS),
-            );
-            const avg = divRoundHalfUp(notional, executed, PRICE_DIGITS);
-            const half = isExactHalf(notional, executed, PRICE_DIGITS);
-            const gotAvg = parseDec(o.average_price as string);
-            expect(
-              gotAvg === avg ||
-                (KNOWN_BUGS.averagePriceHalfDown && half && gotAvg === avg - px(1n)),
-              `average ${o.average_price} vs ${formatDec(avg, PRICE_DIGITS)}`,
-            ).toBe(true);
-            return o;
-          };
-
-          for (const [n, improve] of parts) {
-            const remaining = start - executed;
-            if (remaining <= amt(1n)) break;
-            const units = remaining / amt(1n);
-            const fill = amt(1n + (n % (units - 1n)));
-            // 売りは指値以上で約定できる。改善幅を変えて平均を価格の格子から外す。
-            const at = price + px(BigInt(improve));
-            const res = await call(fastify, "POST", `/_control/orders/${id}/fill`, {
-              amount: formatDec(fill, AMOUNT_DIGITS),
-              price: formatDec(at, PRICE_DIGITS),
-            });
-            expect(res.status, JSON.stringify(res.body)).toBe(200);
-            expect((res.body.trade as Json).amount).toBe(formatDec(fill, AMOUNT_DIGITS));
-            executed += fill;
-            notional += mul(at, fill);
-            await check();
-          }
-
-          // 最後に残量を全部約定させる。残量ちょうどを数量で渡す（直すまでは省く）。
-          const remaining = start - executed;
-          const body: Json = KNOWN_BUGS.fillExactRemainingRejected
-            ? {}
-            : { amount: formatDec(remaining, AMOUNT_DIGITS) };
-          const last = await call(fastify, "POST", `/_control/orders/${id}/fill`, body);
-          expect(last.status, JSON.stringify(last.body)).toBe(200);
-          expect((last.body.trade as Json).amount).toBe(formatDec(remaining, AMOUNT_DIGITS));
-          executed += remaining;
-          notional += mul(price, remaining);
-          const final = await check();
-          expect(final.status).toBe("FULLY_FILLED");
-          expect(final.remaining_amount).toBe("0.0000");
-
-          // 約定の合計は応答の文字列どうしで start_amount に一致する。
-          const history = await call(fastify, "GET", "/v1/user/spot/trade_history?order=asc");
-          const trades = (history.body.data as { trades: Json[] }).trades;
-          const sum = trades.reduce((acc, t) => acc + parseDec(t.amount as string), 0n);
-          expect(formatDec(sum, AMOUNT_DIGITS)).toBe(final.start_amount);
         },
       ),
       fcParams(40),
@@ -219,8 +219,6 @@ describe("残量ちょうどの数量指定", () => {
  * 大きさで、正確な切り捨てを約束できる範囲の外（`docs/fidelity.md` の同じ節）。
  */
 describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () => {
-  const build = setupBuildTestServer();
-
   const orderArb = fc.record({
     side: fc.constantFrom("buy" as const, "sell" as const),
     amount: fc.bigInt({ min: 1n, max: 5_000n }),
@@ -240,7 +238,7 @@ describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () =
             ["jpy", fromScaled(jpyUnits, 8)],
             ["btc", fromScaled(btcUnits, 8)],
           ]);
-          const { fastify } = await build(
+          await withTestServer(
             buildState({
               balances: {
                 jpy: toNumber(fromScaled(jpyUnits, 8)),
@@ -250,83 +248,89 @@ describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () =
             }),
             {},
             { controlEnabled: true, fillMode: "manual", clockMode: "virtual" },
+            async ({ fastify }) => {
+              const bal = (a: string) => balances.get(a) ?? 0n;
+              const active: { side: "buy" | "sell"; price: Units; remaining: Units }[] = [];
+              const lockedOf = (asset: string) =>
+                active.reduce((acc, o) => {
+                  if (asset === "jpy" && o.side === "buy") {
+                    return acc + mul(mul(o.price, o.remaining), ONE + FEE_RATE);
+                  }
+                  if (asset === "btc" && o.side === "sell") return acc + o.remaining;
+                  return acc;
+                }, 0n);
+
+              for (const spec of orders) {
+                const amount = amt(spec.amount);
+                const price = px(spec.price);
+                const needAsset = spec.side === "buy" ? "jpy" : "btc";
+                const need = spec.side === "buy" ? mul(mul(price, amount), ONE + FEE_RATE) : amount;
+                // 残高ちょうどの境界は別のテストが見る。ここでは十分に足りる注文だけを置く。
+                if (need >= bal(needAsset) - lockedOf(needAsset)) continue;
+                const placed = await call(fastify, "POST", "/v1/user/spot/order", {
+                  pair: "btc_jpy",
+                  side: spec.side,
+                  type: "limit",
+                  amount: formatDec(amount, AMOUNT_DIGITS),
+                  price: formatDec(price, PRICE_DIGITS),
+                });
+                expect(placed.body.success, JSON.stringify(placed.body)).toBe(1);
+                const id = (placed.body.data as Json).order_id as number;
+                let filled = 0n;
+                if (spec.fill === "all") filled = amount;
+                if (spec.fill === "part" && amount > amt(1n))
+                  filled = amount / 2n - ((amount / 2n) % amt(1n));
+                if (filled > 0n) {
+                  const body =
+                    filled === amount ? {} : { amount: formatDec(filled, AMOUNT_DIGITS) };
+                  const res = await call(fastify, "POST", `/_control/orders/${id}/fill`, body);
+                  expect(res.status, JSON.stringify(res.body)).toBe(200);
+                  const notional = mul(price, filled);
+                  const fee = mul(notional, FEE_RATE);
+                  if (spec.side === "buy") {
+                    balances.set("jpy", bal("jpy") - notional - fee);
+                    balances.set("btc", bal("btc") + filled);
+                  } else {
+                    balances.set("btc", bal("btc") - filled);
+                    balances.set("jpy", bal("jpy") + notional - fee);
+                  }
+                }
+                if (filled < amount)
+                  active.push({ side: spec.side, price, remaining: amount - filled });
+              }
+
+              const res = await call(fastify, "GET", "/v1/user/assets");
+              const list = (res.body.data as { assets: Json[] }).assets;
+              for (const asset of ["jpy", "btc"]) {
+                const digits = asset === "jpy" ? 4 : 8;
+                const a = list.find((x) => x.asset === asset) as Json;
+                const onhand = truncTo(bal(asset), digits);
+                const locked = truncTo(lockedOf(asset), digits);
+                const got = {
+                  onhand: parseDec(a.onhand_amount as string),
+                  locked: parseDec(a.locked_amount as string),
+                  free: parseDec(a.free_amount as string),
+                };
+                // free = onhand − locked は文字列どうしで常に成り立つ。
+                expect(got.free, `${asset} free`).toBe(got.onhand - got.locked);
+                const step = fromScaled(1n, digits);
+                // 正確な値が 0 のとき（残高も拘束も無い）は倍精度のずれが起きないので、許さない。
+                const near = (x: Units, want: Units, exact: Units) =>
+                  x === want ||
+                  (KNOWN_BUGS.assetTruncationOffByOne &&
+                    exact !== 0n &&
+                    (x - want === step || want - x === step));
+                expect(
+                  near(got.onhand, onhand, bal(asset)),
+                  `${asset} onhand ${a.onhand_amount} vs ${formatDec(onhand, digits)}`,
+                ).toBe(true);
+                expect(
+                  near(got.locked, locked, lockedOf(asset)),
+                  `${asset} locked ${a.locked_amount} vs ${formatDec(locked, digits)}`,
+                ).toBe(true);
+              }
+            },
           );
-          const bal = (a: string) => balances.get(a) ?? 0n;
-          const active: { side: "buy" | "sell"; price: Units; remaining: Units }[] = [];
-          const lockedOf = (asset: string) =>
-            active.reduce((acc, o) => {
-              if (asset === "jpy" && o.side === "buy") {
-                return acc + mul(mul(o.price, o.remaining), ONE + FEE_RATE);
-              }
-              if (asset === "btc" && o.side === "sell") return acc + o.remaining;
-              return acc;
-            }, 0n);
-
-          for (const spec of orders) {
-            const amount = amt(spec.amount);
-            const price = px(spec.price);
-            const needAsset = spec.side === "buy" ? "jpy" : "btc";
-            const need = spec.side === "buy" ? mul(mul(price, amount), ONE + FEE_RATE) : amount;
-            // 残高ちょうどの境界は別のテストが見る。ここでは十分に足りる注文だけを置く。
-            if (need >= bal(needAsset) - lockedOf(needAsset)) continue;
-            const placed = await call(fastify, "POST", "/v1/user/spot/order", {
-              pair: "btc_jpy",
-              side: spec.side,
-              type: "limit",
-              amount: formatDec(amount, AMOUNT_DIGITS),
-              price: formatDec(price, PRICE_DIGITS),
-            });
-            expect(placed.body.success, JSON.stringify(placed.body)).toBe(1);
-            const id = (placed.body.data as Json).order_id as number;
-            let filled = 0n;
-            if (spec.fill === "all") filled = amount;
-            if (spec.fill === "part" && amount > amt(1n))
-              filled = amount / 2n - ((amount / 2n) % amt(1n));
-            if (filled > 0n) {
-              const body = filled === amount ? {} : { amount: formatDec(filled, AMOUNT_DIGITS) };
-              const res = await call(fastify, "POST", `/_control/orders/${id}/fill`, body);
-              expect(res.status, JSON.stringify(res.body)).toBe(200);
-              const notional = mul(price, filled);
-              const fee = mul(notional, FEE_RATE);
-              if (spec.side === "buy") {
-                balances.set("jpy", bal("jpy") - notional - fee);
-                balances.set("btc", bal("btc") + filled);
-              } else {
-                balances.set("btc", bal("btc") - filled);
-                balances.set("jpy", bal("jpy") + notional - fee);
-              }
-            }
-            if (filled < amount)
-              active.push({ side: spec.side, price, remaining: amount - filled });
-          }
-
-          const res = await call(fastify, "GET", "/v1/user/assets");
-          const list = (res.body.data as { assets: Json[] }).assets;
-          for (const asset of ["jpy", "btc"]) {
-            const digits = asset === "jpy" ? 4 : 8;
-            const a = list.find((x) => x.asset === asset) as Json;
-            const onhand = truncTo(bal(asset), digits);
-            const locked = truncTo(lockedOf(asset), digits);
-            const got = {
-              onhand: parseDec(a.onhand_amount as string),
-              locked: parseDec(a.locked_amount as string),
-              free: parseDec(a.free_amount as string),
-            };
-            // free = onhand − locked は文字列どうしで常に成り立つ。
-            expect(got.free, `${asset} free`).toBe(got.onhand - got.locked);
-            const step = fromScaled(1n, digits);
-            const near = (x: Units, want: Units) =>
-              x === want ||
-              (KNOWN_BUGS.assetTruncationOffByOne && (x - want === step || want - x === step));
-            expect(
-              near(got.onhand, onhand),
-              `${asset} onhand ${a.onhand_amount} vs ${formatDec(onhand, digits)}`,
-            ).toBe(true);
-            expect(
-              near(got.locked, locked),
-              `${asset} locked ${a.locked_amount} vs ${formatDec(locked, digits)}`,
-            ).toBe(true);
-          }
         },
       ),
       fcParams(60),
@@ -343,30 +347,31 @@ describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () =
  * **発注が通るとは限らない**——同じ節が書くとおり、ガードは倍精度で比べるので、倍精度の要求額が
  * 1 ulp 大きければ `60001` で断られる（Phase 2 まで直さないと決めた挙動）。ここで固定するのは
  * (1) 通るか `60001` のどちらかで、通ったなら `free_amount` が 0 になること、
- * (2) **表示桁 1 単位（`0.0001`）の余白があれば必ず通る**こと（同じ節が利用側に勧める余白）。
+ * (2) **表示桁 1 単位（`0.0001`）の余白があれば通る**こと（同じ節が利用側に勧める余白。この範囲〔1,000 万円
+ * 未満〕では必ず通る。約 1,000 億円以上では倍精度の間隔が近づいて保証できない）。
  */
 describe("要求額ちょうどの残高と、表示桁 1 単位の余白", () => {
-  const build = setupBuildTestServer();
-
-  async function placeWith(balance: Units, price: Units, amount: Units) {
-    const { fastify } = await build(
+  function placeWith(balance: Units, price: Units, amount: Units) {
+    return withTestServer(
       buildState({ balances: { jpy: toNumber(balance) }, lastTickAt: START }),
       {},
       { controlEnabled: true, fillMode: "manual", clockMode: "virtual" },
+      async ({ fastify }) => {
+        const jpyOf = async () =>
+          (
+            (await call(fastify, "GET", "/v1/user/assets")).body.data as { assets: Json[] }
+          ).assets.find((a) => a.asset === "jpy") as Json;
+        const before = await jpyOf();
+        const placed = await call(fastify, "POST", "/v1/user/spot/order", {
+          pair: "btc_jpy",
+          side: "buy",
+          type: "limit",
+          amount: formatDec(amount, AMOUNT_DIGITS),
+          price: formatDec(price, PRICE_DIGITS),
+        });
+        return { before, placed, after: await jpyOf() };
+      },
     );
-    const jpyOf = async () =>
-      ((await call(fastify, "GET", "/v1/user/assets")).body.data as { assets: Json[] }).assets.find(
-        (a) => a.asset === "jpy",
-      ) as Json;
-    const before = await jpyOf();
-    const placed = await call(fastify, "POST", "/v1/user/spot/order", {
-      pair: "btc_jpy",
-      side: "buy",
-      type: "limit",
-      amount: formatDec(amount, AMOUNT_DIGITS),
-      price: formatDec(price, PRICE_DIGITS),
-    });
-    return { before, placed, after: await jpyOf() };
   }
 
   it("残高 = price × amount × (1 + 手数料率)、およびその + 0.0001", async () => {
