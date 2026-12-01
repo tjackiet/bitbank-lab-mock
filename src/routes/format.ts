@@ -283,7 +283,7 @@ export function formatAssets(
  */
 export function formatAsset(asset: string, onhand: number, locked: number): AssetShape {
   const digits = assetPrecision(asset);
-  const amounts = assetAmounts(onhand, locked, digits);
+  const amounts = assetAmounts(onhand, locked, digits, genuineDigitsOf(asset));
   return {
     asset,
     free_amount: amounts.free,
@@ -388,12 +388,13 @@ function assetAmounts(
   onhand: number,
   locked: number,
   digits: number,
+  genuineDigits: number,
 ): { free: string; onhand: string; locked: string } {
   if (!Number.isFinite(onhand) || !Number.isFinite(locked)) {
     return { free: String(onhand - locked), onhand: String(onhand), locked: String(locked) };
   }
-  const onhandUnits = toMinimumUnits(onhand, digits);
-  const lockedUnits = toMinimumUnits(locked, digits);
+  const onhandUnits = toMinimumUnits(onhand, digits, genuineDigits);
+  const lockedUnits = toMinimumUnits(locked, digits, genuineDigits);
   return {
     free: formatUnits(onhandUnits - lockedUnits, digits),
     onhand: formatUnits(onhandUnits, digits),
@@ -422,20 +423,71 @@ const DECIMAL_PARTS = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
  * ここでは 0 方向への切り捨て（絶対値を小さくする向き）にしている。`free_amount` は
  * 負になり得るので（同じ行）、実 API がそこで -∞ 方向へ倒すなら差が出る。
  *
- * **切り捨ては倍精度の塵に弱いので、先に落とす。** 四捨五入なら塵は吸収されていたが、
+ * **切り捨ては倍精度の塵に弱いので、塵だけは格子点へ戻す。** 四捨五入なら塵は吸収されていたが、
  * 切り捨てでは表示桁を 1 つ下げてしまう。例: `computeLocked` の `50 × 0.575 × 1.0012` は
- * 数学的には `28.7845` ちょうどだが倍精度では `28.784499999999998` になり、
- * そのまま切り捨てると `28.7844` になる。`toPrecision(15)` で意図した 10 進値へ寄せてから
- * 桁を合わせる（倍精度が往復で保証するのは 15 桁）。
+ * 数学的には `28.7845` ちょうどだが倍精度では `28.784499999999998` になり、そのまま
+ * 切り捨てると `28.7844` になる。そこで、**次の格子点（0 から遠い側）まで幅 `tolerance` 以内
+ * なら、その格子点とみなす**。それより遠ければ、正確な値が格子点の手前にあるとみなして
+ * 切り捨てる。
  *
- * ただし `1e15` 以上には当てない。有効桁が削れて整数部が変わるうえ、その大きさでは
- * ulp が `0.125` 以上あって表示桁（`1e-4`）より粗く、塵が表示に届かないためである。
+ * 幅は**絶対値**で決める。倍精度の誤差は結果ではなく途中の値の大きさに比例する
+ * （`82.5987 − 78.1114` は `4.4872999999999905` で、ずれは結果の 4 ではなく途中の 82 の
+ * ulp の大きさ）ので、結果に比例する幅では拾えない。上限は**本物の端数との間隔**で、
+ * 正確な値が持ち得る最も細かい桁 `genuineDigits` の半単位にする（`ASSET_GENUINE_DIGITS`）。
+ * それより細かいずれは本物の端数ではあり得ないので、塵と決めてよい。加えて、結果が大きいときの
+ * 丸めの誤差のために、結果の `2^-51` 倍（2〜4 ulp）も幅に入れる。
+ *
+ * **改訂前は `toPrecision(15)` で寄せてから切り捨てていた**が、これは塵の幅が値の桁数で
+ * 揺れ、途中の値の大きさも見ないので、両方向に外れた（`docs/fidelity.md` の「残高の桁」節）。
+ * (a) 誤差が 15 桁目の半分を超えると下へ（`126.0936 − 56.0426 − 60.0510 =
+ * 9.999999999999986` が `9.99999999`）、(b) 正確な値が 15 桁を超える（1,000 万円以上で
+ * 小数 8 桁を持つ）と有効桁を削って上へ（`4999999 × 2.1667 × 1.0012 = 10846498.03069996` が
+ * `10846498.0307`）ずれた。
+ *
+ * **限界**: 倍精度で表せる範囲の話なので、外れる大きさが残る。(1) 途中の値が大きく誤差が幅を
+ * 超えると 1 単位下に切り捨て得る（jpy は途中の値が約 1,000 万円、他の資産は約 10 万単位を
+ * 超えるあたりから）。(2) 正確な値が `genuineDigits` より細かい端数を持つと、格子点の手前の
+ * 幅以内なら格子点へ寄せてしまう（状態ファイルや `POST /_control/reset` で置いた残高だけが
+ * 持ち得る）。(3) 結果に比例する幅が本物の端数の間隔に届く大きさ（jpy で約 2,200 万円）からは
+ * 本物の端数を塵と取り違え得る。幅が表示桁の半単位に届く大きさからは寄せずに切り捨てるだけにする。
  */
-/** `toPrecision(15)` で塵を落とす上限。これ以上は ulp が表示桁より粗い（docstring）。 */
-const DUST_SNAP_LIMIT = 1e15;
+/** 結果の大きさに比例する塵の幅（2〜4 ulp）。理由は `toMinimumUnits()`。 */
+const DUST_RELATIVE = 2 ** -51;
 
-function toMinimumUnits(n: number, digits: number): bigint {
-  const text = Math.abs(n) < DUST_SNAP_LIMIT ? n.toPrecision(15) : n.toString();
+/**
+ * 資産の金額が正確な値として持ち得る、最も細かい小数の桁。`toMinimumUnits()` の塵の幅
+ * （この桁の半単位）を決める。
+ *
+ * - jpy: **8 桁。** 価格 0 桁 × 数量 4 桁 × 手数料率 4 桁（`0.0012`）で、約定代金と手数料が
+ *   作る金額は小数 8 桁の格子に乗る（`src/engine/precision.ts` の btc_jpy の桁と
+ *   `DEFAULT_TAKER_FEE_RATE`。どちらかを変えたらここも見直す）
+ * - 他の資産: **10 桁。** 約定が作る量は数量の 4 桁だが、`POST /_control/reset` が置く残高は
+ *   表示の 8 桁まで持ち得るので、それより 2 桁細かい端数までは本物として切り捨てる
+ */
+const ASSET_GENUINE_DIGITS: Record<string, number> = { jpy: 8 };
+const DEFAULT_ASSET_GENUINE_DIGITS = 10;
+
+function genuineDigitsOf(asset: string): number {
+  return Object.hasOwn(ASSET_GENUINE_DIGITS, asset)
+    ? ASSET_GENUINE_DIGITS[asset]
+    : DEFAULT_ASSET_GENUINE_DIGITS;
+}
+
+function toMinimumUnits(n: number, digits: number, genuineDigits: number): bigint {
+  const truncated = truncateDecimal(n.toString(), digits);
+  const tolerance = Math.max(0.5 * 10 ** -genuineDigits, Math.abs(n) * DUST_RELATIVE);
+  const scale = 10 ** digits;
+  // 幅が表示桁の半単位に届く大きさでは、塵と本当の端数を区別できない。
+  if (tolerance >= 0.5 / scale) return truncated;
+  const next = truncated + (n < 0 ? -1n : 1n);
+  return Math.abs(Number(next) / scale - n) <= tolerance ? next : truncated;
+}
+
+/**
+ * `Number#toString` の 10 進表記を最小単位の整数へ **0 方向へ**切り捨てる。倍精度の乗算を
+ * 挟まず bigint で桁合わせするので、指数表記（`1e+21`）でも整数部が削れない。
+ */
+function truncateDecimal(text: string, digits: number): bigint {
   const parts = DECIMAL_PARTS.exec(text);
   if (!parts) return 0n;
   const [, sign, int, frac = "", exp = "0"] = parts;

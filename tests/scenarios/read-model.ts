@@ -43,9 +43,10 @@ export const KNOWN_BUGS = {
    * 塵を落としてから切り捨てるため、(a) 誤差が 15 桁目の半分を超えると下へ
    * （`126.0936 − 56.0426 − 60.0510` が `9.99999999`）、(b) 正確な値が 15 桁を超えると上へ
    * （1,000 万円以上で小数 8 桁を持つ金額）ずれる。`docs/fidelity.md` の「残高の桁」節は
-   * 正確な値の切り捨てを約束している。
+   * 正確な値の切り捨てを約束している。**直した**（本物の端数の間隔より細かい絶対値の幅で
+   * 塵を格子点へ戻し、それより遠ければ切り捨てる。`src/routes/format.ts` の `toMinimumUnits()`）。
    */
-  assetTruncationOffByOne: true,
+  assetTruncationOffByOne: false,
 
   /**
    * `POST /_control/orders/:id/fill` に残量ちょうどの `amount` を渡すと、倍精度の残量
