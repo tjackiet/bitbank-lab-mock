@@ -36,7 +36,19 @@ const queryNum = z.preprocess(
   (v) => (typeof v !== "string" || v.trim() === "" ? Number.NaN : v),
   z.coerce.number().finite(),
 );
-const queryCount = queryNum.pipe(z.number().int().positive());
+/**
+ * `count`。正の整数で、**大きさは問わない**（`active_orders` に上限は無く、`trade_history` は
+ * 1000 へ切り詰める。`docs/fidelity.md` の各「絞り込み」節）。
+ *
+ * zod 4 の `.int()` は安全な整数の範囲も同時に求めるので使わない。使うと `count=1e20` のような
+ * 大きな値が、zod 3 のころと違って `40006` で断られるようになる（挙動を変えないため）。
+ */
+const queryCount = queryNum.pipe(
+  z
+    .number()
+    .positive()
+    .refine((n) => Number.isInteger(n), { message: "expected an integer" }),
+);
 
 export const CreateOrderRequestSchema = z.object({
   pair: z.string().min(1),
