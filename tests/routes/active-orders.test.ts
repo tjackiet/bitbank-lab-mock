@@ -399,3 +399,34 @@ describe("active_orders の絞り込みは参照実装と一致する", () => {
     );
   }, 60_000);
 });
+
+/**
+ * `count` は正の整数なら大きさを問わない（`docs/fidelity.md` の「active_orders の絞り込み」節:
+ * 上限は無い）。整数でない・0・負は `40006`。
+ *
+ * zod 4 の `.int()` は安全な整数の範囲（`Number.MAX_SAFE_INTEGER` 以下）も同時に求めるので、
+ * そのまま使うと大きな `count` が `40006` で断られるようになる（zod 3 の `.int()` は整数で
+ * あることだけを見ていた）。依存の更新で挙動が変わらないことを固定する。
+ */
+describe("active_orders の count の範囲", () => {
+  const build = setupBuildTestServer();
+
+  it.each([
+    ["100000000000000000000", 1],
+    ["9007199254740993", 1],
+    ["1", 1],
+    ["1.5", 0],
+    ["0", 0],
+    ["-1", 0],
+  ])("count=%s → success %s", async (count, success) => {
+    const { fastify } = await build(buildState({ orders: [buildOrder({ id: "1" })] }));
+    const res = await fastify.inject({
+      method: "GET",
+      url: `/v1/user/spot/active_orders?count=${count}`,
+    });
+    const body = res.json() as { success: number; data: { orders?: unknown[]; code?: number } };
+    expect(body.success).toBe(success);
+    if (success === 1) expect(body.data.orders).toHaveLength(1);
+    else expect(body.data.code).toBe(40006);
+  });
+});
