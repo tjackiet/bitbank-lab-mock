@@ -1,6 +1,9 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import type { OrderRecord, OrderStatus } from "../../src/engine/state.ts";
 import { buildOrder, buildState } from "../engine/helpers.ts";
-import { setupBuildTestServer } from "./helpers.ts";
+import { fcParams } from "../fc-params.ts";
+import { setupBuildTestServer, withTestServer } from "./helpers.ts";
 import {
   OFFICIAL_FETCH_ORDER_STATUSES,
   orderShape,
@@ -249,6 +252,152 @@ describe("絞り込みパラメータの不正値（実 API 実測）", () => {
     });
     expect(res.json()).toEqual({ success: 0, data: { code: 20003 } });
   });
+});
+
+/**
+ * 絞り込みを、**テスト側の素朴な参照実装**（配列の filter と slice）とランダムなデータで比べる。
+ *
+ * 参照実装は `docs/fidelity.md` の「active_orders の絞り込み」節をそのまま書き下したもので、
+ * `src/routes/active-orders.ts` の関数は使わない。
+ *
+ * - 未約定（`UNFILLED` / `PARTIALLY_FILLED`）だけを、**生成順のまま**返す（時刻では並べ替えない）
+ * - `pair` は一致、`from_id` / `end_id` は id の数値で、`since` / `end` は `ordered_at` の
+ *   ミリ秒で、**どれも境界を含む**
+ * - `from_id` / `end_id` を指定したときは、id を 10 進の数字列として読めない注文
+ *   （移行で残った文字列の id）は外れる。`"007"` は 7 として比べる
+ * - `count` は絞った後の先頭から。**上限は無い**（`trade_history` と違う）
+ *
+ * データは境界に当たりやすいよう、時刻と id を狭い範囲から取り、同じ時刻の注文を作る。
+ * 生成順と時刻の順も揃えない（実時刻モードで時計を戻せば起きる）。
+ */
+describe("active_orders の絞り込みは参照実装と一致する", () => {
+  const BASE = Date.parse("2026-01-01T00:00:00.000Z");
+  const PAIRS = ["btc_jpy", "xrp_jpy"] as const;
+  const STATUSES: OrderStatus[] = [
+    "UNFILLED",
+    "PARTIALLY_FILLED",
+    "FULLY_FILLED",
+    "CANCELED_UNFILLED",
+    "CANCELED_PARTIALLY_FILLED",
+    "REJECTED",
+  ];
+
+  const orderArb = fc.record({
+    pair: fc.constantFrom(...PAIRS),
+    status: fc.constantFrom(...STATUSES),
+    at: fc.integer({ min: 0, max: 8 }),
+    // ほとんどは採番どおりの id。ときどき移行で残る形（先頭 0・数字でない）を混ぜる。
+    idForm: fc.constantFrom("seq", "seq", "seq", "seq", "padded", "text"),
+  });
+
+  /** 数字だけの id を数値として読む（読めなければ null）。参照実装側の独立な判定。 */
+  const numericId = (id: string) => (/^[0-9]+$/.test(id) ? Number(id) : null);
+
+  const queryArb = fc.record(
+    {
+      pair: fc.constantFrom(...PAIRS),
+      count: fc.integer({ min: 1, max: 30 }),
+      from_id: fc.integer({ min: 0, max: 22 }),
+      end_id: fc.integer({ min: 0, max: 22 }),
+      since: fc.integer({ min: -1, max: 9 }),
+      end: fc.integer({ min: -1, max: 9 }),
+    },
+    { requiredKeys: [] },
+  );
+
+  it("pair / count / from_id / end_id / since / end の組み合わせ", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(orderArb, { maxLength: 20 }),
+        fc.array(queryArb, { minLength: 1, maxLength: 8 }),
+        async (specs, queries) => {
+          const orders: OrderRecord[] = specs.map((o, i) => {
+            const seq = i + 1;
+            const id =
+              o.idForm === "padded"
+                ? `00${seq}`
+                : o.idForm === "text"
+                  ? `legacy-${seq}`
+                  : String(seq);
+            const partial = o.status.includes("PARTIALLY");
+            return buildOrder({
+              id,
+              pair: o.pair,
+              status: o.status,
+              executedAmount: partial ? 0.0004 : o.status === "FULLY_FILLED" ? 0.001 : 0,
+              executedNotional: partial ? 2000 : o.status === "FULLY_FILLED" ? 5000 : 0,
+              orderedAt: new Date(BASE + o.at * 1000).toISOString(),
+            });
+          });
+          await withTestServer(
+            buildState({ orders, nextOrderSeq: orders.length + 1 }),
+            {},
+            {},
+            async ({ fastify }) => {
+              for (const q of queries) {
+                const params = new URLSearchParams();
+                if (q.pair !== undefined) params.set("pair", q.pair);
+                if (q.count !== undefined) params.set("count", String(q.count));
+                if (q.from_id !== undefined) params.set("from_id", String(q.from_id));
+                if (q.end_id !== undefined) params.set("end_id", String(q.end_id));
+                // 時刻は秒の格子に載せた値と、その 1 ミリ秒前後を混ぜる（境界を含むかを見る）。
+                const ms = (k: number) => BASE + k * 1000;
+                if (q.since !== undefined)
+                  params.set("since", String(ms(q.since) + (q.since % 3) - 1));
+                if (q.end !== undefined) params.set("end", String(ms(q.end) + (q.end % 3) - 1));
+
+                let expected = orders.filter(
+                  (o) => o.status === "UNFILLED" || o.status === "PARTIALLY_FILLED",
+                );
+                if (q.pair !== undefined) expected = expected.filter((o) => o.pair === q.pair);
+                const fromId = params.get("from_id");
+                const endId = params.get("end_id");
+                const since = params.get("since");
+                const end = params.get("end");
+                if (fromId !== null) {
+                  expected = expected.filter((o) => {
+                    const n = numericId(o.id);
+                    return n !== null && n >= Number(fromId);
+                  });
+                }
+                if (endId !== null) {
+                  expected = expected.filter((o) => {
+                    const n = numericId(o.id);
+                    return n !== null && n <= Number(endId);
+                  });
+                }
+                if (since !== null) {
+                  expected = expected.filter((o) => Date.parse(o.orderedAt) >= Number(since));
+                }
+                if (end !== null) {
+                  expected = expected.filter((o) => Date.parse(o.orderedAt) <= Number(end));
+                }
+                if (q.count !== undefined) expected = expected.slice(0, q.count);
+
+                const res = await fastify.inject({
+                  method: "GET",
+                  url: `/v1/user/spot/active_orders?${params}`,
+                });
+                const body = res.json() as {
+                  success: number;
+                  data: { orders: { order_id: unknown }[] };
+                };
+                expect(body.success, params.toString()).toBe(1);
+                // 数値の id は number、読めない id は文字列のまま返る（`toIdOut`）。
+                expect(
+                  body.data.orders.map((o) => String(o.order_id)),
+                  params.toString(),
+                ).toEqual(
+                  expected.map((o) => (/^[1-9][0-9]*$/.test(o.id) ? String(Number(o.id)) : o.id)),
+                );
+              }
+            },
+          );
+        },
+      ),
+      fcParams(60),
+    );
+  }, 60_000);
 });
 
 /**

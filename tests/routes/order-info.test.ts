@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { priceUnit } from "../../src/engine/precision.ts";
 import { fillOrder } from "../../src/engine/transitions.ts";
 import { MAX_CANCEL_ORDER_IDS } from "../../src/routes/cancel-order.ts";
-import { formatAveragePrice, formatOrder } from "../../src/routes/format.ts";
 import { buildOrder, buildState, candle } from "../engine/helpers.ts";
 import { setupBuildTestServer } from "./helpers.ts";
 import {
@@ -281,35 +279,104 @@ describe("POST /v1/user/spot/orders_info", () => {
   });
 });
 
+/**
+ * 平均約定価格の丸め（`docs/fidelity.md` の「平均約定価格の丸め」節: 約定代金 ÷ 約定量を
+ * 価格桁へ四捨五入、未約定は `"0"`）。
+ *
+ * **期待値は手で書く。** 以前はここで `formatAveragePrice()` / `formatOrder()` を呼んで期待値を
+ * 作っていたので、整形関数の丸めがずれても期待値が一緒にずれて通ってしまった。いまは状態を
+ * `fillOrder()` で作り（入力側。約定の積み上げは実装どおりの倍精度で起きる）、
+ * `GET /v1/user/spot/order` の応答を手で計算した文字列と比べる。
+ */
 describe("average_price rounding", () => {
-  it("keeps the product within half a price unit on partial fills", () => {
-    const state = buildState({
-      balances: { jpy: 10_000_000, btc: 0 },
-      orders: [
-        buildOrder({
-          id: "1",
-          startAmount: 1,
-          executedAmount: 0,
-          executedNotional: 0,
-          price: 101,
-        }),
-      ],
-    });
-    const first = fillOrder(state, "1", 100, 0.5, "2026-01-01T00:01:00.000Z");
-    expect(first.success).toBe(true);
-    if (!first.success) return;
-    const second = fillOrder(first.data.state, "1", 101, 0.5, "2026-01-01T00:02:00.000Z");
-    expect(second.success).toBe(true);
-    if (!second.success) return;
-    const order = second.data.order;
-    const avg = Number(formatAveragePrice(order));
-    const product = Number(formatOrder(order).executed_amount) * avg;
-    const slack = order.executedAmount * priceUnit(order.pair) * 0.5;
-    expect(Math.abs(product - order.executedNotional)).toBeLessThanOrEqual(slack);
-  });
+  const build = setupBuildTestServer();
 
-  it("does not divide when executed amount is 0", () => {
-    expect(formatAveragePrice(buildOrder())).toBe("0");
+  /** 1 BTC の指値買い（指値 101 円）に、`fills` の順で部分約定を当てた状態。 */
+  function filledState(fills: Array<[price: number, amount: number]>) {
+    let state = buildState({
+      balances: { jpy: 10_000_000, btc: 0 },
+      orders: [buildOrder({ id: "1", startAmount: 1, price: 101 })],
+    });
+    fills.forEach(([price, amount], i) => {
+      const r = fillOrder(state, "1", price, amount, `2026-01-01T00:0${i + 1}:00.000Z`);
+      if (!r.success) throw new Error(r.error);
+      state = r.data.state;
+    });
+    return state;
+  }
+
+  it.each([
+    // (100 × 0.5 + 101 × 0.5) / 1.0 = 100.5 → ちょうど半分は大きい側へ。
+    {
+      fills: [
+        [100, 0.5],
+        [101, 0.5],
+      ],
+      executed: "1.0000",
+      average: "101",
+    },
+    // 100.7 → 101、100.3 → 100（半分より上と下）。
+    {
+      fills: [
+        [100, 0.3],
+        [101, 0.7],
+      ],
+      executed: "1.0000",
+      average: "101",
+    },
+    {
+      fills: [
+        [100, 0.7],
+        [101, 0.3],
+      ],
+      executed: "1.0000",
+      average: "100",
+    },
+    // 部分約定のまま: (100 × 0.2 + 101 × 0.1) / 0.3 = 100.333… → 100。
+    {
+      fills: [
+        [100, 0.2],
+        [101, 0.1],
+      ],
+      executed: "0.3000",
+      average: "100",
+    },
+    // 約定が無ければ割らずに "0"。
+    { fills: [], executed: "0.0000", average: "0" },
+  ] as Array<{ fills: Array<[number, number]>; executed: string; average: string }>)(
+    "約定 $fills → average_price $average",
+    async ({ fills, executed, average }) => {
+      const { fastify } = await build(filledState(fills));
+      const res = await fastify.inject({
+        method: "GET",
+        url: "/v1/user/spot/order?pair=btc_jpy&order_id=1",
+      });
+      const body = res.json() as Envelope<OrderBody>;
+      expect(body.data.executed_amount).toBe(executed);
+      expect(body.data.average_price).toBe(average);
+    },
+  );
+
+  /**
+   * `docs/fidelity.md` の同じ節が書く保証: 平均が価格単位に乗らないとき、
+   * `executed_amount × average_price` と約定代金の差は `executed_amount × 価格単位 × 0.5` 以下。
+   * 約定代金は手で計算した値（100 × 0.5 + 101 × 0.5 = 100.5）と比べる。
+   */
+  it("keeps the product within half a price unit on partial fills", async () => {
+    const { fastify } = await build(
+      filledState([
+        [100, 0.5],
+        [101, 0.5],
+      ]),
+    );
+    const res = await fastify.inject({
+      method: "GET",
+      url: "/v1/user/spot/order?pair=btc_jpy&order_id=1",
+    });
+    const body = res.json() as Envelope<OrderBody>;
+    const executed = Number(body.data.executed_amount);
+    const product = executed * Number(body.data.average_price);
+    expect(Math.abs(product - 100.5)).toBeLessThanOrEqual(executed * 1 * 0.5);
   });
 });
 

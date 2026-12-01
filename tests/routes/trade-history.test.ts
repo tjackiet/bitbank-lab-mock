@@ -1,6 +1,9 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import type { TradeRecord } from "../../src/engine/state.ts";
 import { buildState, buildTrade } from "../engine/helpers.ts";
-import { setupBuildTestServer } from "./helpers.ts";
+import { fcParams } from "../fc-params.ts";
+import { setupBuildTestServer, withTestServer } from "./helpers.ts";
 import { tradeShape, UNIMPLEMENTED_TRADE_FIELDS } from "./official-fields.ts";
 
 describe("GET /v1/user/spot/trade_history", () => {
@@ -301,6 +304,110 @@ describe("trade_history は from_id / end_id を持たない（未確定。公�
     });
     expect(end.json()).toEqual({ success: 0, data: { code: 40008 } });
   });
+});
+
+/**
+ * 絞り込みと並びを、**テスト側の素朴な参照実装**（配列の filter / reverse / slice）と
+ * ランダムなデータで比べる。
+ *
+ * 参照実装は `docs/fidelity.md` の「trade_history の絞り込み」節をそのまま書き下したもので、
+ * `src/routes/trade-history.ts` の関数は使わない。
+ *
+ * - 既定は `desc`（新しい順）。**時刻では並べ替えず生成順を逆にするだけ**なので、同じ
+ *   `executed_at` の約定は `desc` なら id の逆順、`asc` なら id 順
+ * - `pair` は一致、`order_id` は注文 id の一致、`since` / `end` は `executed_at` のミリ秒で
+ *   **境界を含む**
+ * - `count` は並べた後の先頭から。**1000 を超えたら断らずに 1000 へ切り詰める**
+ *   （1000 件を超えるデータは上の「clamps count at the official 1000 upper bound」が見る。
+ *   ここでは超過した `count` を断らないことだけを見る）
+ *
+ * 生成順と時刻の順も揃えない（実時刻モードの tick は過去の足を流し直せるので起きる）。
+ */
+describe("trade_history の絞り込みと並びは参照実装と一致する", () => {
+  const BASE = Date.parse("2026-01-01T00:00:00.000Z");
+  const PAIRS = ["btc_jpy", "xrp_jpy"] as const;
+  const MAX = 1000;
+
+  const tradeArb = fc.record({
+    pair: fc.constantFrom(...PAIRS),
+    orderId: fc.integer({ min: 1, max: 5 }),
+    at: fc.integer({ min: 0, max: 8 }),
+  });
+
+  const queryArb = fc.record(
+    {
+      pair: fc.constantFrom(...PAIRS),
+      count: fc.oneof(fc.integer({ min: 1, max: 25 }), fc.integer({ min: MAX, max: MAX + 500 })),
+      order_id: fc.integer({ min: 0, max: 6 }),
+      since: fc.integer({ min: -1, max: 9 }),
+      end: fc.integer({ min: -1, max: 9 }),
+      order: fc.constantFrom("asc" as const, "desc" as const),
+    },
+    { requiredKeys: [] },
+  );
+
+  it("pair / count / order_id / since / end / order の組み合わせ", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(tradeArb, { maxLength: 20 }),
+        fc.array(queryArb, { minLength: 1, maxLength: 8 }),
+        async (specs, queries) => {
+          const trades: TradeRecord[] = specs.map((t, i) =>
+            buildTrade({
+              tradeId: String(i + 1),
+              orderId: String(t.orderId),
+              pair: t.pair,
+              executedAt: new Date(BASE + t.at * 1000).toISOString(),
+            }),
+          );
+          await withTestServer(buildState({ trades }), {}, {}, async ({ fastify }) => {
+            for (const q of queries) {
+              const params = new URLSearchParams();
+              if (q.pair !== undefined) params.set("pair", q.pair);
+              if (q.count !== undefined) params.set("count", String(q.count));
+              if (q.order_id !== undefined) params.set("order_id", String(q.order_id));
+              if (q.order !== undefined) params.set("order", q.order);
+              // 時刻は秒の格子に載せた値と、その 1 ミリ秒前後を混ぜる（境界を含むかを見る）。
+              const ms = (k: number) => BASE + k * 1000 + (k % 3) - 1;
+              if (q.since !== undefined) params.set("since", String(ms(q.since)));
+              if (q.end !== undefined) params.set("end", String(ms(q.end)));
+
+              let expected = trades;
+              if (q.pair !== undefined) expected = expected.filter((t) => t.pair === q.pair);
+              if (q.order_id !== undefined) {
+                expected = expected.filter((t) => t.orderId === String(q.order_id));
+              }
+              if (q.since !== undefined) {
+                expected = expected.filter(
+                  (t) => Date.parse(t.executedAt) >= ms(q.since as number),
+                );
+              }
+              if (q.end !== undefined) {
+                expected = expected.filter((t) => Date.parse(t.executedAt) <= ms(q.end as number));
+              }
+              if (q.order !== "asc") expected = [...expected].reverse();
+              if (q.count !== undefined) expected = expected.slice(0, Math.min(q.count, MAX));
+
+              const res = await fastify.inject({
+                method: "GET",
+                url: `/v1/user/spot/trade_history?${params}`,
+              });
+              const body = res.json() as {
+                success: number;
+                data: { trades: { trade_id: number }[] };
+              };
+              expect(body.success, params.toString()).toBe(1);
+              expect(
+                body.data.trades.map((t) => t.trade_id),
+                params.toString(),
+              ).toEqual(expected.map((t) => Number(t.tradeId)));
+            }
+          });
+        },
+      ),
+      fcParams(60),
+    );
+  }, 60_000);
 });
 
 /**
