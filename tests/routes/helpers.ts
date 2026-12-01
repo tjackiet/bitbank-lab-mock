@@ -80,6 +80,25 @@ export async function buildTestServer(
   return { fastify, store, close };
 }
 
+/**
+ * サーバを 1 つ作って `fn` に渡し、終わったら必ず閉じる。**プロパティテストの 1 ケースごとに使う。**
+ * 下の `setupBuildTestServer()` は閉じる関数を `afterEach` まで抱えるので、プロパティの中で
+ * 使うと生成したケース（と縮約）の数だけサーバが同時に残る。
+ */
+export async function withTestServer<T>(
+  state: PaperState,
+  candlesByPair: Record<string, Candle[]>,
+  opts: TestServerOptions,
+  fn: (server: Awaited<ReturnType<typeof buildTestServer>>) => Promise<T>,
+): Promise<T> {
+  const server = await buildTestServer(state, candlesByPair, opts);
+  try {
+    return await fn(server);
+  } finally {
+    await server.close();
+  }
+}
+
 // describe ブロック内で呼ぶと、build() で作ったサーバを afterEach で自動 close する。
 export function setupBuildTestServer() {
   const cleanups: Array<() => Promise<void>> = [];
