@@ -262,7 +262,7 @@ export function expectedAveragePrice(o: ModelOrder): string {
  *   10 進の平均と倍精度の商が半分の別の側に落ち得るので、両隣を受ける。例: 3355.4431 BTC を
  *   1 億円、3355.4432 BTC を 99,999,999 円で約定させると、10 進の平均は 99,999,999.4999999925… で
  *   四捨五入は 99,999,999 だが、倍精度の商はちょうど 99,999,999.5 になる。帯に入るのは、
- *   約定量の単位数 × 平均（価格単位）が `2^45` を超えるときだけ
+ *   約定量の単位数 × 平均（価格単位）が `2^45` を超えるときだけ。帯は実装と同じく 0.25 価格単位で頭打ち
  */
 export function acceptableAverages(notional: Units, executed: Units, digits: number): Units[] {
   const nearest = divRoundHalfUp(notional, executed, digits);
@@ -275,8 +275,9 @@ export function acceptableAverages(notional: Units, executed: Units, digits: num
   if (gap === 0n) {
     return KNOWN_BUGS.averagePriceHalfDown ? [nearest, nearest - step] : [nearest];
   }
-  // 距離 ≤ x × 2^-46  ⇔  gap × 2^46 ≤ 2 × notional × scale
-  if (gap * 2n ** 46n <= 2n * notional * scale) {
+  // 距離 ≤ x × 2^-46  ⇔  gap × 2^46 ≤ 2 × notional × scale。実装は帯を 0.25 価格単位で
+  // 頭打ちにするので、距離 ≤ 0.25  ⇔  2 × gap ≤ executed も求める。
+  if (gap * 2n ** 46n <= 2n * notional * scale && 2n * gap <= executed) {
     // 半分より下なら四捨五入は切り下げなので上も、上なら切り上げなので下も受ける。
     return [nearest, r < executed ? nearest + step : nearest - step];
   }
