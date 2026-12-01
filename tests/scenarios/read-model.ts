@@ -60,9 +60,10 @@ export const KNOWN_BUGS = {
    * 断られることがある（`9988.8399` など）。`fitsDigits()` の許容幅 `1e-8` をスケール後に当てて
    * いて、その大きさでは 1 ulp（`1.49e-8`）が幅を超えるため。xrp_jpy も同じ 4 桁なので、
    * 1 万 XRP 程度の普通の数量で起きる。`docs/fidelity.md` の「数量・価格の精度」節が断るのは
-   * 桁に収まらない数量だけ。フラグが立っている間は、操作列がその大きさの数量を作らない。
+   * 桁に収まらない数量だけ。**直した**（許容幅にスケール後の値に比例する側を足した。
+   * `src/engine/precision.ts` の `fitsDigits()`）。
    */
-  largeAmountDigitsRejected: true,
+  largeAmountDigitsRejected: false,
 };
 
 export type Side = "buy" | "sell";

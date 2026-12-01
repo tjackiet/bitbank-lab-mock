@@ -1024,3 +1024,33 @@ describe("同時未約定注文の上限", () => {
     expect(activeOrders(store.state())).toHaveLength(MAX_ACTIVE_ORDERS);
   });
 });
+
+/**
+ * 数量の格子（4 桁）に載った大きな数量を、桁溢れとして断らない（`docs/fidelity.md` の
+ * 「数量・価格の精度」節）。
+ *
+ * スケール後が `2^26` を超える数量（4 桁なら `6710.8864` 以上）では、倍精度の 1 ulp が
+ * 桁の判定の絶対値の幅 `1e-8` を上回る。`9988.8399 × 1e4` は `99888399.00000001` になり、
+ * 改訂前はこれを `40001` で断っていた。xrp_jpy も同じ 4 桁を仮置きするので、1 万 XRP ほどの
+ * 普通の数量で起きた。5 桁目を持つ数量は、同じ大きさでも従来どおり `40001`。
+ */
+describe("大きな数量の桁の判定", () => {
+  const build = setupBuildTestServer();
+
+  it.each([
+    ["9988.8399", 1],
+    ["12345.6789", 1],
+    ["9988.83995", 0],
+  ])("xrp_jpy の売り %s → success %s", async (amount, success) => {
+    const { fastify } = await build(buildState({ balances: { jpy: 0, xrp: 20_000 } }));
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: { pair: "xrp_jpy", side: "sell", type: "limit", amount, price: "100" },
+    });
+    const body = res.json() as { success: number; data: Record<string, unknown> };
+    expect(body.success, JSON.stringify(body)).toBe(success);
+    if (success === 1) expect(body.data.start_amount).toBe(amount);
+    else expect(body.data.code).toBe(40001);
+  });
+});

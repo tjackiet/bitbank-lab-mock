@@ -39,6 +39,22 @@ describe("pair precision", () => {
     expect(fitsDigits(0.001 + 1e-14, 4)).toBe(true);
   });
 
+  /**
+   * 大きな数量で格子に載った値を断らない（`docs/fidelity.md` の「数量・価格の精度」節）。
+   *
+   * スケール後が `2^26` を超えると 1 ulp（`1.49e-8`）が絶対値の幅 `1e-8` を上回る。
+   * `9988.8399 × 1e4` は倍精度で `99888399.00000001` になり、改訂前は桁溢れとして断っていた。
+   * 比例の側を足した後も、5 桁目を持つ数量は同じ大きさで断る。
+   */
+  it("accepts 4-digit amounts above 2^26 scaled units and still rejects a 5th digit", () => {
+    expect(9988.8399 * 1e4).toBe(99888399.00000001);
+    expect(fitsDigits(9988.8399, 4)).toBe(true);
+    expect(fitsDigits(12345.6789, 4)).toBe(true);
+    expect(fitsDigits(123456789.1234, 4)).toBe(true);
+    expect(fitsDigits(9988.83995, 4)).toBe(false);
+    expect(fitsDigits(123456789.12345, 4)).toBe(false);
+  });
+
   it("formats amounts and prices to fixed decimals", () => {
     expect(formatAmount("btc_jpy", 0.001)).toBe("0.0010");
     expect(formatPrice("btc_jpy", 5_000_000.4)).toBe("5000000");
