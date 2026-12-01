@@ -409,3 +409,31 @@ describe("trade_history の絞り込みと並びは参照実装と一致する",
     );
   }, 60_000);
 });
+
+/**
+ * `count` は正の整数なら大きさを問わず、1000 を超えたら断らずに切り詰める（`docs/fidelity.md` の
+ * 「trade_history の絞り込み」節）。整数でない・0・負は `40006`。
+ *
+ * zod 4 の `.int()` は安全な整数の範囲も同時に求めるので、そのまま使うと大きな `count` が
+ * `40006` で断られるようになる（`active_orders` と同じ。`tests/routes/active-orders.test.ts`）。
+ */
+describe("trade_history の count の範囲", () => {
+  const build = setupBuildTestServer();
+
+  it.each([
+    ["100000000000000000000", 1],
+    ["9007199254740993", 1],
+    ["1.5", 0],
+    ["0", 0],
+  ])("count=%s → success %s", async (count, success) => {
+    const { fastify } = await build(buildState({ trades: [buildTrade({ tradeId: "1" })] }));
+    const res = await fastify.inject({
+      method: "GET",
+      url: `/v1/user/spot/trade_history?count=${count}`,
+    });
+    const body = res.json() as { success: number; data: { trades?: unknown[]; code?: number } };
+    expect(body.success).toBe(success);
+    if (success === 1) expect(body.data.trades).toHaveLength(1);
+    else expect(body.data.code).toBe(40006);
+  });
+});
