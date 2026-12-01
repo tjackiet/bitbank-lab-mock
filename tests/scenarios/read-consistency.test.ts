@@ -73,9 +73,11 @@ const REAL_NOW = Date.parse("2026-06-01T00:00:00.000Z");
  * ずれることがある（数値の正確さのテストが別に扱う）。ここでの狙いは口どうし・状態との
  * 整合なので、その境界には踏み込まない。
  *
- * 上限の見積もり: 初期 jpy ≤ 200 万円、btc ≤ 0.5（≤ 250 万円）、xrp ≤ 1,000（≤ 15 万円）。
- * 1 回の約定で増え得る jpy は btc で 0.1 × 100 万円、xrp で 100 × 100 円なので、
- * 操作 30 回で売り買いを繰り返しても 1,000 万円に届かない。
+ * 上限の見積もり: `/_control/` の約定は指値より最大 10% 有利な価格で起こすので、約定価格は
+ * btc で 360 万〜550 万円、xrp で 45〜165 円に収まる。初期の資産は jpy ≤ 200 万円、
+ * btc ≤ 0.5（≤ 275 万円）、xrp ≤ 1,000（≤ 16.5 万円）。安く買って高く売る 1 往復で増え得る jpy は
+ * btc で 0.1 × 190 万円、xrp で 100 × 120 円なので、操作 30 回（15 往復）を重ねても
+ * 合計は約 790 万円で、1,000 万円に届かない。
  */
 const RANGES = {
   btc_jpy: { amountMax: 1000n, priceMin: 4_000_000n, priceMax: 5_000_000n },
@@ -114,7 +116,8 @@ const opArb = fc.oneof(
       // partial: 残量より少なく / full: `amount` を省く / explicit: 残量ちょうどを `amount` で渡す
       mode: fc.constantFrom("partial" as const, "full" as const, "explicit" as const),
       part: fc.nat(),
-      improve: fc.oneof(fc.constant(0), fc.nat({ max: 200_000 })),
+      // 指値からの改善幅。注文価格の 10% までに収める（`RANGES` の見積もりを参照）。
+      improve: fc.oneof(fc.constant(0), fc.nat()),
     }),
   },
   {
@@ -156,6 +159,8 @@ type Harness = {
   fastify: FastifyInstance;
   model: ExactModel;
   marketPrice: Map<string, Units>;
+  /** 直前の操作の応答が返した注文（id → 応答の注文）。次の `checkAll()` が単一照会と比べる。 */
+  mutated: Map<string, unknown>;
   close: () => Promise<void>;
 };
 
@@ -197,7 +202,13 @@ async function startHarness(init: {
       fetchCandles,
     },
   );
-  return { fastify, model: new ExactModel(balances, START, FEE_RATE), marketPrice, close };
+  return {
+    fastify,
+    model: new ExactModel(balances, START, FEE_RATE),
+    marketPrice,
+    mutated: new Map(),
+    close,
+  };
 }
 
 type Json = Record<string, unknown>;
@@ -240,6 +251,16 @@ function orderMatches(actual: unknown, m: ModelOrder): void {
 }
 
 /**
+ * 状態を変えた操作の応答が返した注文を、モデルと照合したうえで覚えておく。次の `checkAll()` が
+ * 同じ注文の単一照会と**同じオブジェクト**であることを見る（許容した不具合があっても、
+ * 操作の応答と直後の照会で値が割れていれば落とす）。
+ */
+function recordOrder(h: Harness, actual: unknown, m: ModelOrder): void {
+  orderMatches(actual, m);
+  h.mutated.set(m.id, actual);
+}
+
+/**
  * 手数料（`fee_amount_quote`）は 4 桁の最近接へ丸める。ちょうど半分のときの向きは決めて
  * いない（`docs/fidelity.md` の「約定の固定フィールド」節）ので、そのときだけ両側を受ける。
  */
@@ -266,15 +287,22 @@ function assetMatches(a: Json, m: ExactModel): void {
     parseDec(actual.onhand as string) - parseDec(actual.locked as string),
   );
   if (KNOWN_BUGS.assetTruncationOffByOne) {
-    const step = fromScaled(1n, assetDigits(asset));
+    const digits = assetDigits(asset);
+    const step = fromScaled(1n, digits);
+    // 正確な値が 0 のとき（残高も拘束も無い）は倍精度のずれが起きないので、許さない。
+    const exact = { onhand: m.balance(asset), locked: m.locked(asset) };
     for (const key of ["onhand", "locked"] as const) {
       const want = parseDec(expected[`${key}_amount`]);
       const got = parseDec(actual[key] as string);
-      if (got !== want && (got - want === step || want - got === step)) {
+      if (exact[key] !== 0n && (got - want === step || want - got === step)) {
         expected[`${key}_amount`] = actual[key] as string;
       }
     }
-    expected.free_amount = actual.free as string;
+    // free は受けた onhand と locked の差を、表示桁で組み立て直す（桁の数も見る）。
+    expected.free_amount = formatDec(
+      parseDec(expected.onhand_amount) - parseDec(expected.locked_amount),
+      digits,
+    );
   }
   expect(actual, `asset ${asset}`).toEqual({
     onhand: expected.onhand_amount,
@@ -308,14 +336,20 @@ async function runOp(h: Harness, op: Op): Promise<void> {
         return;
       }
       const need = m.need(op.pair, op.side, amount, price);
-      // `docs/fidelity.md` の「拘束額」節: 要求額とちょうど等しい残高は通る。
-      if (need.units > m.available(need.asset)) {
+      const available = m.available(need.asset);
+      if (need.units > available) {
         expect(res.body, `need ${toNumber(need.units)} ${need.asset}`).toEqual(errBody(60001));
+        return;
+      }
+      // `docs/fidelity.md` の「拘束額」節: 10 進でちょうど等しい残高は、倍精度の要求額が 1 ulp
+      // 大きくなって `60001` で断られることがある（記録した挙動）。そのときはモックも置かない。
+      if (need.units === available && res.body.success === 0) {
+        expect(res.body).toEqual(errBody(60001));
         return;
       }
       const order = m.place(op.pair, op.side, type, amount, price);
       expect(res.body.success, JSON.stringify(res.body)).toBe(1);
-      orderMatches(res.body.data, order);
+      recordOrder(h, res.body.data, order);
       return;
     }
     case "fill": {
@@ -337,8 +371,10 @@ async function runOp(h: Harness, op: Op): Promise<void> {
       }
       let price = target.price as Units;
       if (op.improve > 0) {
-        const delta = fromScaled(BigInt(op.improve), spec.priceDigits);
-        // 指値より有利な価格（買いは安く、売りは高く）。買いで 0 以下になるなら改善しない。
+        // 指値より有利な価格（買いは安く、売りは高く）。幅は注文価格の 10% まで（最低 1 単位）。
+        const priceUnit = fromScaled(1n, spec.priceDigits);
+        const maxUnits = price / priceUnit / 10n;
+        const delta = within(1n, maxUnits > 1n ? maxUnits : 1n, op.improve) * priceUnit;
         if (target.side === "sell") price += delta;
         else if (price - delta > 0n) price -= delta;
         body.price = formatDec(price, spec.priceDigits);
@@ -346,7 +382,7 @@ async function runOp(h: Harness, op: Op): Promise<void> {
       const res = await call(h, "POST", `/_control/orders/${target.id}/fill`, body);
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       const trade = m.fill(target, amount, price, m.clock);
-      orderMatches(res.body.order, target);
+      recordOrder(h, res.body.order, target);
       tradeMatches(res.body.trade, trade);
       return;
     }
@@ -396,7 +432,7 @@ async function runOp(h: Harness, op: Op): Promise<void> {
       }
       m.cancel(target, m.clock);
       expect(res.body.success).toBe(1);
-      orderMatches(res.body.data, target);
+      recordOrder(h, res.body.data, target);
       return;
     }
     case "cancelMany": {
@@ -420,7 +456,7 @@ async function runOp(h: Harness, op: Op): Promise<void> {
       const orders = (res.body.data as { orders: unknown[] }).orders;
       expect(orders).toHaveLength(chosen.length);
       chosen.forEach((o, i) => {
-        orderMatches(orders[i], o);
+        recordOrder(h, orders[i], o);
       });
       return;
     }
@@ -436,7 +472,7 @@ async function runOp(h: Harness, op: Op): Promise<void> {
       }
       m.reject(target);
       expect(res.status).toBe(200);
-      orderMatches(res.body.order, target);
+      recordOrder(h, res.body.order, target);
       return;
     }
     case "advance": {
@@ -506,6 +542,11 @@ async function checkAll(h: Harness): Promise<void> {
     orderMatches(res.body.data, o);
     byId.set(o.id, res.body.data);
   }
+  // 直前の操作の応答と、その直後の単一照会は同じオブジェクト。
+  for (const [id, response] of h.mutated) {
+    expect(byId.get(id), `操作の応答と GET order（注文 ${id}）`).toEqual(response);
+  }
+  h.mutated.clear();
   // 別のペアを添えると見つからない（`docs/fidelity.md` の「存在しない単一注文 ID」節）。
   const first = m.orders[0];
   if (first) {
