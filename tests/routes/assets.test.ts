@@ -438,27 +438,27 @@ describe("約定で減った残高の塵", () => {
 });
 
 /**
- * 整数のわずか手前の指値の拘束額（`docs/fidelity.md` の「残高の桁」節の限界）。桁検査は整数から
- * `1e-8` 未満のずれを許すので、`49.999999999` 円の指値も 0 桁の価格として通る。拘束額の正確な値
- * `49.999999999 × 0.575 × 1.0012 = 28.78449999942…` は jpy の塵の幅（`5e-9`）の内側で格子点の
- * 手前にあるので、切り捨てではなく `28.7845` を出す（50 円の指値と同じ表示）。**記録した挙動**で、
- * 正しい切り捨て（`28.7844`）にするのは整数の最小単位への移行（Phase 2）の範囲。
+ * 桁の格子のわずか手前の価格・数量で出した指値の拘束額（`docs/fidelity.md` の「残高の桁」節の
+ * 限界）。桁検査は格子点からのずれを `1e-8` と値の `2^-50` 倍の大きい方未満まで許すので、
+ * `49.999999999` 円は 0 桁の価格として、`0.5749999999991` BTC は 4 桁の数量として通る。
+ * 拘束額の正確な値（`28.78449999942…` / `28.78449999995…`）は jpy の塵の幅（`5e-9`）の内側で
+ * 格子点の手前にあるので、切り捨てではなく `28.7845` を出す（50 円・0.575 BTC と同じ表示）。
+ * **記録した挙動**で、正しい切り捨て（`28.7844`）にするのは整数の最小単位への移行（Phase 2）の範囲。
  */
-describe("整数のわずか手前の指値の拘束額", () => {
+describe("格子のわずか手前の価格・数量で出した指値の拘束額", () => {
   const build = setupBuildTestServer();
 
-  it("49.999999999 円の指値は 50 円と同じ拘束額を出す", async () => {
+  it.each([
+    { price: "49.999999999", amount: "0.575" },
+    { price: "50", amount: "0.5749999999991" },
+    // 比べる基準: 格子点の値で出した指値。
+    { price: "50", amount: "0.575" },
+  ])("$price 円・$amount BTC の買い指値は 28.7845 の拘束額を出す", async ({ price, amount }) => {
     const { fastify } = await build(buildState({ balances: { jpy: 100 } }));
     const order = await fastify.inject({
       method: "POST",
       url: "/v1/user/spot/order",
-      payload: {
-        pair: "btc_jpy",
-        amount: "0.575",
-        price: "49.999999999",
-        side: "buy",
-        type: "limit",
-      },
+      payload: { pair: "btc_jpy", amount, price, side: "buy", type: "limit" },
     });
     expect((order.json() as { success: number }).success).toBe(1);
     const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
