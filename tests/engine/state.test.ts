@@ -63,6 +63,25 @@ describe("pure helpers", () => {
     expect(locked.btc).toBeCloseTo(0.5, 6);
   });
 
+  /**
+   * 拘束に数えない 2 つの注文（`computeLocked()` の docstring）。ミューテーションテストで、
+   * どちらの `continue` を外しても既存のテストが落ちなかった（生き残った変異）。
+   *
+   * - 文字種が不正なペア（状態ファイル由来）: 外すと分割代入が `null` を掴んで投げ、
+   *   `GET /v1/user/assets` が封筒でない 500 になる
+   * - 価格を持たない買い（状態ファイル由来の active な成行）: 外すと `null × 残量` が 0 として
+   *   積まれ、拘束の無い quote 資産が地図に現れる（一覧に資産が増える）
+   */
+  it("computeLocked: 文字種が不正なペアと、価格を持たない買いは数えない", () => {
+    const state = buildState({
+      orders: [
+        buildOrder({ id: "1", pair: "btc-jpy", side: "buy", price: 1000, startAmount: 1 }),
+        buildOrder({ id: "2", pair: "abc_xyz", side: "buy", type: "market", price: null }),
+      ],
+    });
+    expect({ ...computeLocked(state, 0) }).toEqual({});
+  });
+
   // 素の {} は Object.prototype を継承するので、`constructor` を base に持つペアでは
   // `locked["constructor"] ?? 0` が関数を掴み、拘束額が文字列連結になっていた。
   // ペアのセグメントは [a-z0-9]+ なので、この名前で当たるのは `constructor` だけ。

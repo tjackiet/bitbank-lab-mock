@@ -154,6 +154,53 @@ describe("GET /v1/user/spot/order", () => {
     expect(body.data.executed_amount).toBe("0.0000");
   });
 
+  /**
+   * 状態ファイルが成行の注文に価格を持たせていても、`price` は出さない（`docs/fidelity.md` の
+   * 「注文の固定フィールド」節: `price` は type = limit のときだけ）。互換ルートは成行に
+   * 価格を記録しないので、上の発注経由のテストでは「type を見ずに価格の有無だけで出す」変異が
+   * 生き残った（ミューテーションテスト）。
+   */
+  it("omits price for a market order even when the record carries one", async () => {
+    const { fastify } = await build(
+      buildState({
+        orders: [
+          buildOrder({
+            id: "1",
+            type: "market",
+            price: 5_000_000,
+            status: "FULLY_FILLED",
+            executedAmount: 0.001,
+            executedNotional: 5000,
+          }),
+        ],
+      }),
+    );
+    const res = await fastify.inject({
+      method: "GET",
+      url: "/v1/user/spot/order?pair=btc_jpy&order_id=1",
+    });
+    const body = res.json() as Envelope<OrderBody>;
+    expect(body.data.price).toBeUndefined();
+    expect(body.data.post_only).toBeUndefined();
+    expect(body.data.average_price).toBe("5000000");
+  });
+
+  /**
+   * 採番どおりの表記でない id（v1 / v2 の状態ファイルから移行して残った `"007"`）は、数値に
+   * 直さず文字列のまま返す（`docs/fidelity.md` の「注文 ID」節）。数値にすると `7` になり、
+   * 利用側が次にその値で照会すると別の id（`"7"`）を引きに行く。
+   */
+  it("returns a non-canonical numeric id as the original string", async () => {
+    const { fastify } = await build(buildState({ orders: [buildOrder({ id: "007" })] }));
+    const res = await fastify.inject({
+      method: "GET",
+      url: "/v1/user/spot/order?pair=btc_jpy&order_id=007",
+    });
+    const body = res.json() as { success: number; data: { order_id: unknown } };
+    expect(body.success).toBe(1);
+    expect(body.data.order_id).toBe("007");
+  });
+
   it("returns 50009 for an unknown id", async () => {
     const { fastify } = await build();
     const res = await fastify.inject({
@@ -609,6 +656,37 @@ describe("不正な id の error code（実測に合わせた）", () => {
    */
   it("GET order: pair が同名 2 本で配列になったら 40017（20003 ではない）", async () => {
     expect(await get("/v1/user/spot/order?pair=btc_jpy&pair=eth_jpy&order_id=1")).toBe(40017);
+  });
+
+  /**
+   * ミューテーションテストで生き残った変異を殺すための 3 本（`src/routes/params.ts`）。
+   *
+   * - `isMissing()` の `v === null`: 外すと `null` が「欠落」でなく「不正な値」になり、
+   *   `30007` / `30009` の代わりに `40014` / `40017` が返る。JSON の本文は `null` を運べる
+   * - `isOrderIdValue()` の型の検査: 外すと `[[1]]` が `String([1]) = "1"` として読めてしまう
+   * - `isOrderIdArray()` の `every`: `some` にすると、読める id が 1 つでもあれば通ってしまう
+   */
+  it("orders_info: null は欠落として 3000x、入れ子の配列と読めない id の混在は 40014", async () => {
+    expect(await post({ pair: "btc_jpy", order_ids: null })).toBe(30007);
+    expect(await post({ pair: null, order_ids: [1] })).toBe(30009);
+    expect(await post({ pair: "btc_jpy", order_ids: [[1]] })).toBe(40014);
+    expect(await post({ pair: "btc_jpy", order_ids: [1, "x"] })).toBe(40014);
+  });
+
+  /**
+   * 本文そのものが object でない（配列）。どのフィールドの問題かを言えないので `20003`
+   * （`docs/fidelity.md` の「エラーコード」節）。検査を外すと `null.order_ids` を読んで投げ、
+   * 封筒でない 500 になる（ミューテーションテストで生き残っていた）。
+   */
+  it("orders_info: 本文が配列なら 20003", async () => {
+    const { fastify } = await build();
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/orders_info",
+      payload: [{ pair: "btc_jpy", order_ids: [1] }],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(verdict(res.json() as Env)).toBe(20003);
   });
 
   // 欠落の 3000x を先に返す順序は実測済み。新しい検査で崩していないことを見る。

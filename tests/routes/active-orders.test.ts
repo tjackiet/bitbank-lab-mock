@@ -255,6 +255,36 @@ describe("絞り込みパラメータの不正値（実 API 実測）", () => {
 });
 
 /**
+ * 数字列として読めない id（v1 / v2 の状態ファイルから移行して残った文字列の id）は、
+ * `from_id` / `end_id` を指定したときに結果から外れる（`docs/fidelity.md` の
+ * 「active_orders の絞り込み」節）。下のプロパティテストもこれを見るが、入力が乱数なので
+ * ミューテーションテストの回によって殺せたり殺せなかったりした。決定的な例で固定する。
+ * 外す判定を落とすと、読めない id が `null` として比べられ、`null >= 0` が真になって残る。
+ */
+describe("active_orders の from_id / end_id と数字列でない id", () => {
+  const build = setupBuildTestServer();
+
+  it.each([
+    ["from_id=0", ["1"]],
+    ["end_id=99", ["1"]],
+    ["", ["legacy-a", "1"]],
+  ])("%s", async (query, want) => {
+    const { fastify } = await build(
+      buildState({
+        orders: [buildOrder({ id: "legacy-a" }), buildOrder({ id: "1" })],
+        nextOrderSeq: 2,
+      }),
+    );
+    const res = await fastify.inject({
+      method: "GET",
+      url: `/v1/user/spot/active_orders?${query}`,
+    });
+    const body = res.json() as { data: { orders: { order_id: unknown }[] } };
+    expect(body.data.orders.map((o) => String(o.order_id))).toEqual(want);
+  });
+});
+
+/**
  * 絞り込みを、**テスト側の素朴な参照実装**（配列の filter と slice）とランダムなデータで比べる。
  *
  * 参照実装は `docs/fidelity.md` の「active_orders の絞り込み」節をそのまま書き下したもので、
