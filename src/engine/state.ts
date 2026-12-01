@@ -75,6 +75,21 @@ export const TradeRecordSchema = z.object({
   executedAt: z.string(),
 });
 
+/**
+ * 正の整数（**大きさは問わない**）。採番（`nextOrderSeq` / `nextTradeSeq`）に使う。
+ *
+ * **zod 4 の `z.number().int()` は使わない。** zod 4 の `.int()` は安全な整数の範囲
+ * （`Number.MAX_SAFE_INTEGER` 以下）も同時に求めるので、採番を使い切った状態ファイル
+ * （`nextOrderSeq` が `2^53`）を読み込めなくなり、起動が止まる。本モックはそういう状態も
+ * 読み込み、新しい id を配る時点で断る（`src/engine/transitions.ts` の `canIssue()`。
+ * `docs/fidelity.md` の「注文 ID」節）ので、ここでは zod 3 の `.int()` と同じく
+ * 「整数であること」だけを見る。
+ */
+const anyPositiveInteger = z
+  .number()
+  .positive()
+  .refine((n) => Number.isInteger(n), { message: "expected an integer" });
+
 export const PaperStateSchema = z.object({
   version: z.literal(3),
   createdAt: z.string(),
@@ -84,8 +99,8 @@ export const PaperStateSchema = z.object({
   balances: z.record(z.string(), z.number()),
   orders: z.array(OrderRecordSchema),
   trades: z.array(TradeRecordSchema),
-  nextOrderSeq: z.number().int().positive(),
-  nextTradeSeq: z.number().int().positive(),
+  nextOrderSeq: anyPositiveInteger,
+  nextTradeSeq: anyPositiveInteger,
 });
 
 export type OrderRecord = z.infer<typeof OrderRecordSchema>;
