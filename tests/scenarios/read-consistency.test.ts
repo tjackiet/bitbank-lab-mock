@@ -603,9 +603,11 @@ async function checkAll(h: Harness): Promise<void> {
         0n,
       );
       const digits = PAIR_SPECS[o.pair].priceDigits;
-      // `orderMatches` と同じ扱い（`acceptableAverages()`）。
-      const got = parseDec(rest.average_price as string);
-      expect(acceptableAverages(notional, executed, digits), `avg ${o.id}`).toContain(got);
+      // `orderMatches` と同じ扱い（`acceptableAverages()`）。文字列で比べ、桁の誤りも通さない。
+      const accepted = acceptableAverages(notional, executed, digits).map((u) =>
+        formatDec(u, digits),
+      );
+      expect(accepted, `avg ${o.id}`).toContain(rest.average_price);
     } else {
       expect(rest.average_price).toBe("0");
     }
