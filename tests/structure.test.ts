@@ -41,7 +41,8 @@ const SRC_WITHOUT_TEST: Record<string, string> = {
   "routes/format.ts":
     "整形は応答の形として見るほうが意味がある。`tests/routes/order-info.test.ts` と " +
     "`tests/routes/assets.test.ts` が、公式の応答表を写した `tests/routes/official-fields.ts` と" +
-    "突き合わせて検証している",
+    "突き合わせて検証している。値は `tests/scenarios/read-consistency.test.ts` と " +
+    "`tests/scenarios/numeric-precision.test.ts` が、実装を使わない正確なモデルと突き合わせる",
   "routes/params.ts":
     "パラメータの解釈は wire 上の契約なので、返る error code で見る。" +
     "`tests/routes/active-orders.test.ts` と `tests/routes/trade-history.test.ts`（絞り込み）と " +
@@ -76,6 +77,13 @@ const TEST_WITHOUT_SRC: Record<string, string> = {
   "scenarios/virtual-clock.test.ts":
     "結合シナリオ。仮想時計で、互換ルートと `/_control/` と private stream が記録する時刻を" +
     "端から端まで通す",
+  "scenarios/read-consistency.test.ts":
+    "結合シナリオ（プロパティテスト）。ランダムな操作列の後で、取得系の 5 つの口" +
+    "（assets・order・orders_info・active_orders・trade_history）が `/_control/state` と、" +
+    "口どうしと、`docs/fidelity.md` の桁・丸めの約束と食い違わないことを横断して見る",
+  "scenarios/numeric-precision.test.ts":
+    "結合シナリオ（プロパティテスト）。倍精度のずれが応答の文字列に出ないことを、部分約定の" +
+    "積み上げ・大きな数量・桁の境界・残高の切り捨てで、発注から取得までを通して見る",
   "scenarios/example-script.test.ts":
     "`examples/scenario-plan-a.sh` を実プロセスのサーバへ流す。見る対象が src ではなく" +
     "リポジトリに置いた例のスクリプトそのもの",

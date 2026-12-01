@@ -51,7 +51,3 @@ export function formatAmount(pair: string, n: number): string {
 export function formatPrice(pair: string, n: number): string {
   return formatFixed(n, precisionOf(pair).priceDigits);
 }
-
-export function priceUnit(pair: string): number {
-  return 10 ** -precisionOf(pair).priceDigits;
-}
