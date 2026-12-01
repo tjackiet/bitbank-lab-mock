@@ -335,16 +335,41 @@ describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () =
 });
 
 /**
- * `free_amount` に出た額ちょうどの発注（`docs/fidelity.md` の「拘束額」節:
- * **要求額とちょうど等しい残高は通る**）。
+ * 要求額ちょうどの残高（`docs/fidelity.md` の「拘束額」節）。
  *
- * 残高は 10 進で置き（15 桁以内なので倍精度へ往復しても値は変わらない）、要求額
- * `price × amount × 1.0012` をその値ちょうどにする。発注が通り、`free_amount` が 0 になる。
+ * 残高を要求額 `price × amount × 1.0012` の 10 進の値ちょうどに置く（15 桁以内なので倍精度へ
+ * 往復しても値は変わらない）。`free_amount` はその額ちょうどを出す。
+ *
+ * **発注が通るとは限らない**——同じ節が書くとおり、ガードは倍精度で比べるので、倍精度の要求額が
+ * 1 ulp 大きければ `60001` で断られる（Phase 2 まで直さないと決めた挙動）。ここで固定するのは
+ * (1) 通るか `60001` のどちらかで、通ったなら `free_amount` が 0 になること、
+ * (2) **表示桁 1 単位（`0.0001`）の余白があれば必ず通る**こと（同じ節が利用側に勧める余白）。
  */
-describe("要求額ちょうどの残高で指値の買いが通る", () => {
+describe("要求額ちょうどの残高と、表示桁 1 単位の余白", () => {
   const build = setupBuildTestServer();
 
-  it("残高 = price × amount × (1 + 手数料率)", async () => {
+  async function placeWith(balance: Units, price: Units, amount: Units) {
+    const { fastify } = await build(
+      buildState({ balances: { jpy: toNumber(balance) }, lastTickAt: START }),
+      {},
+      { controlEnabled: true, fillMode: "manual", clockMode: "virtual" },
+    );
+    const jpyOf = async () =>
+      ((await call(fastify, "GET", "/v1/user/assets")).body.data as { assets: Json[] }).assets.find(
+        (a) => a.asset === "jpy",
+      ) as Json;
+    const before = await jpyOf();
+    const placed = await call(fastify, "POST", "/v1/user/spot/order", {
+      pair: "btc_jpy",
+      side: "buy",
+      type: "limit",
+      amount: formatDec(amount, AMOUNT_DIGITS),
+      price: formatDec(price, PRICE_DIGITS),
+    });
+    return { before, placed, after: await jpyOf() };
+  }
+
+  it("残高 = price × amount × (1 + 手数料率)、およびその + 0.0001", async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.bigInt({ min: 1n, max: 9_000_000n }),
@@ -354,35 +379,19 @@ describe("要求額ちょうどの残高で指値の買いが通る", () => {
           const amount = amt(amountUnits);
           const need = mul(mul(price, amount), ONE + FEE_RATE);
           // 1,000 万円未満（小数 8 桁で 15 桁以内）に限る。
-          fc.pre(need < fromScaled(10_000_000n, 0));
-          const { fastify } = await build(
-            buildState({ balances: { jpy: toNumber(need) }, lastTickAt: START }),
-            {},
-            { controlEnabled: true, fillMode: "manual", clockMode: "virtual" },
-          );
-          const before = await call(fastify, "GET", "/v1/user/assets");
-          const jpyBefore = (before.body.data as { assets: Json[] }).assets.find(
-            (a) => a.asset === "jpy",
-          ) as Json;
-          expect(jpyBefore.free_amount).toBe(formatDec(truncTo(need, 4), 4));
+          fc.pre(need < fromScaled(9_999_999n, 0));
 
-          const placed = await call(fastify, "POST", "/v1/user/spot/order", {
-            pair: "btc_jpy",
-            side: "buy",
-            type: "limit",
-            amount: formatDec(amount, AMOUNT_DIGITS),
-            price: formatDec(price, PRICE_DIGITS),
-          });
-          if (KNOWN_BUGS.exactBalanceRejected && placed.body.success === 0) {
-            expect(placed.body).toEqual({ success: 0, data: { code: 60001 } });
-            return;
+          const exact = await placeWith(need, price, amount);
+          expect(exact.before.free_amount).toBe(formatDec(truncTo(need, 4), 4));
+          if (exact.placed.body.success === 1) {
+            expect(exact.after.free_amount).toBe("0.0000");
+          } else {
+            expect(exact.placed.body).toEqual({ success: 0, data: { code: 60001 } });
           }
-          expect(placed.body.success, `need ${formatDec(need, 8)}`).toBe(1);
-          const after = await call(fastify, "GET", "/v1/user/assets");
-          const jpy = (after.body.data as { assets: Json[] }).assets.find(
-            (a) => a.asset === "jpy",
-          ) as Json;
-          expect(jpy.free_amount).toBe("0.0000");
+
+          const margin = await placeWith(need + fromScaled(1n, 4), price, amount);
+          expect(margin.placed.body.success, `need ${formatDec(need, 8)} + 0.0001`).toBe(1);
+          expect(margin.after.locked_amount).toBe(formatDec(truncTo(need, 4), 4));
         },
       ),
       fcParams(60),

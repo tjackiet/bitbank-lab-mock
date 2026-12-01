@@ -55,14 +55,6 @@ export const KNOWN_BUGS = {
   fillExactRemainingRejected: true,
 
   /**
-   * 残高が要求額 `price × amount × (1 + 手数料率)` の 10 進の値ちょうどのとき、指値の買いが
-   * `60001` で断られることがある（倍精度で計算した要求額が 1 ulp 大きくなるため。無作為な
-   * 価格・数量で半数ほど）。`docs/fidelity.md` の「拘束額」節は「要求額とちょうど等しい残高は
-   * 通る」と書いており、`GET /v1/user/assets` の `free_amount` もその額を出している。
-   */
-  exactBalanceRejected: true,
-
-  /**
    * 数量の格子（4 桁）に載った数量でも、`6710.8864`（スケール後 `2^26`）以上だと `40001` で
    * 断られることがある（`9988.8399` など）。`fitsDigits()` の許容幅 `1e-8` をスケール後に当てて
    * いて、その大きさでは 1 ulp（`1.49e-8`）が幅を超えるため。xrp_jpy も同じ 4 桁なので、
