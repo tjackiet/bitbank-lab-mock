@@ -470,3 +470,35 @@ describe("格子のわずか手前の価格・数量で出した指値の拘束�
     expect(jpy?.free_amount).toBe("71.2155");
   });
 });
+
+/**
+ * 拘束額の丸めの 2 つの規則（「合計を切り捨てる」と「手数料を切り捨ててから足す」）が分かれる値で、
+ * モックがどちらを返すか（`docs/fidelity.md` の「残高の桁」節）。分かれるのは `price × amount` と
+ * 手数料の 4 桁より下の端数の和が `0.0001` 以上になるときだけで、モックでは桁検査が許す価格のずれ
+ * （ここでは `9e-9`）と 1 万を超える数量を組むと起きる。`50.000000009 × 10000.0002 =
+ * 500000.0100900000018` は合計の切り捨てなら `500600.0101`、手数料を先に切り捨てると `500600.0100`。
+ */
+describe("拘束額の丸めの 2 つの規則が分かれる値", () => {
+  const build = setupBuildTestServer();
+
+  it("合計を切り捨てた 500600.0101 を返す", async () => {
+    const { fastify } = await build(buildState({ balances: { jpy: 1_000_000 } }));
+    const order = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: {
+        pair: "btc_jpy",
+        amount: "10000.0002",
+        price: "50.000000009",
+        side: "buy",
+        type: "limit",
+      },
+    });
+    expect((order.json() as { success: number }).success).toBe(1);
+    const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
+    const body = res.json() as {
+      data: { assets: Array<{ asset: string; locked_amount: string }> };
+    };
+    expect(body.data.assets.find((a) => a.asset === "jpy")?.locked_amount).toBe("500600.0101");
+  });
+});
