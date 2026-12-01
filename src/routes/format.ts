@@ -1,4 +1,4 @@
-import { formatAmount, formatPrice } from "../engine/precision.ts";
+import { formatAmount, formatFixed, formatPrice, precisionOf } from "../engine/precision.ts";
 import {
   amountOf,
   computeLocked,
@@ -62,9 +62,38 @@ export type OrderShape = {
   status: OrderStatus;
 };
 
+/**
+ * 平均約定価格の四捨五入で、「ちょうど半分」とみなす幅（半分からの相対。64〜128 ulp）。
+ * 理由と限界は `formatAveragePrice()` の docstring。
+ */
+const AVERAGE_HALF_TOLERANCE = 2 ** -46;
+
+/**
+ * 平均約定価格（約定代金 ÷ 約定量）を価格桁へ**四捨五入**する。約定が無ければ割らずに `"0"`
+ * （`docs/fidelity.md` の「平均約定価格の丸め」節）。
+ *
+ * **ちょうど半分を倍精度の割り算に任せない。** 10 進でちょうど半分の平均が、倍精度の約定代金と
+ * 約定量の割り算で半分のわずか手前に落ちることがある（`0.0023` を 1000 円と 1001 円で 1 本ずつ
+ * 約定させると `1000.4999999999999`）。改訂前はこれを `toFixed` に渡していたので、
+ * 四捨五入なら `1001` のところが `1000` になっていた。半分から相対 `2^-46` 以内は半分とみなして
+ * 大きい側へ倒す。約定を数十回重ねても割り算の誤差は数十 ulp に収まるので、10 進でちょうど
+ * 半分の平均はここで拾える。
+ *
+ * **限界**: 10 進で半分のわずか手前の本当の値を、半分と取り違えることがある。数量の格子で
+ * 約定量が `a` 単位なら、半分でない平均は半分から少なくとも `1 / (2a)` 価格単位離れているので、
+ * 取り違えるのは `a × 平均（価格単位）` が `2^45`（約 3.5e13）を超えるときだけ
+ * （btc_jpy の 500 万円なら、1 注文で 700 BTC を超える量を半端な平均で約定させた場合）。
+ * 非有限・負の値（壊れた状態）は改訂前と同じく `toFixed` に任せる。
+ */
 export function formatAveragePrice(o: OrderRecord): string {
   if (o.executedAmount === 0) return "0";
-  return formatPrice(o.pair, o.executedNotional / o.executedAmount);
+  const average = o.executedNotional / o.executedAmount;
+  const digits = precisionOf(o.pair).priceDigits;
+  const scaled = average * 10 ** digits;
+  if (!Number.isFinite(scaled) || scaled < 0) return formatPrice(o.pair, average);
+  const floor = Math.floor(scaled);
+  const roundsUp = scaled - floor >= 0.5 - scaled * AVERAGE_HALF_TOLERANCE;
+  return formatFixed((roundsUp ? floor + 1 : floor) / 10 ** digits, digits);
 }
 
 export function formatOrder(o: OrderRecord): OrderShape {

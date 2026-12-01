@@ -338,11 +338,11 @@ describe("POST /v1/user/spot/orders_info", () => {
 describe("average_price rounding", () => {
   const build = setupBuildTestServer();
 
-  /** 1 BTC の指値買い（指値 101 円）に、`fills` の順で部分約定を当てた状態。 */
-  function filledState(fills: Array<[price: number, amount: number]>) {
+  /** 1 BTC の指値買い（既定は指値 101 円）に、`fills` の順で部分約定を当てた状態。 */
+  function filledState(fills: Array<[price: number, amount: number]>, limit = 101) {
     let state = buildState({
       balances: { jpy: 10_000_000, btc: 0 },
-      orders: [buildOrder({ id: "1", startAmount: 1, price: 101 })],
+      orders: [buildOrder({ id: "1", startAmount: 1, price: limit })],
     });
     fills.forEach(([price, amount], i) => {
       const r = fillOrder(state, "1", price, amount, `2026-01-01T00:0${i + 1}:00.000Z`);
@@ -394,6 +394,42 @@ describe("average_price rounding", () => {
     "約定 $fills → average_price $average",
     async ({ fills, executed, average }) => {
       const { fastify } = await build(filledState(fills));
+      const res = await fastify.inject({
+        method: "GET",
+        url: "/v1/user/spot/order?pair=btc_jpy&order_id=1",
+      });
+      const body = res.json() as Envelope<OrderBody>;
+      expect(body.data.executed_amount).toBe(executed);
+      expect(body.data.average_price).toBe(average);
+    },
+  );
+
+  /**
+   * ちょうど半分を倍精度の割り算に任せない（同じ節）。`0.0023` を 1000 円と 1001 円で 1 本ずつ
+   * 約定させると、10 進の平均は `1000.5` だが倍精度の割り算は `1000.4999999999999` になる。
+   * 改訂前は `toFixed` に任せており `"1000"` を返していた。
+   */
+  it.each([
+    {
+      fills: [
+        [1000, 0.0023],
+        [1001, 0.0023],
+      ],
+      executed: "0.0046",
+      average: "1001",
+    },
+    {
+      fills: [
+        [1001, 0.0007],
+        [1002, 0.0007],
+      ],
+      executed: "0.0014",
+      average: "1002",
+    },
+  ] as Array<{ fills: Array<[number, number]>; executed: string; average: string }>)(
+    "ちょうど半分（約定 $fills）は大きい側の $average",
+    async ({ fills, executed, average }) => {
+      const { fastify } = await build(filledState(fills, 1002));
       const res = await fastify.inject({
         method: "GET",
         url: "/v1/user/spot/order?pair=btc_jpy&order_id=1",

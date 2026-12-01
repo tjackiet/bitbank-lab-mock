@@ -33,9 +33,10 @@ import {
 export const KNOWN_BUGS = {
   /**
    * 平均約定価格がちょうど価格桁の半分のとき、倍精度の割り算（例: `1000.4999999999999`）で
-   * 小さい側へ倒れる。`docs/fidelity.md` の「平均約定価格の丸め」節は四捨五入と書いている。
+   * 小さい側へ倒れていた。**直した**（半分から相対 `2^-46` 以内を半分とみなす。
+   * `src/routes/format.ts` の `formatAveragePrice()`）。
    */
-  averagePriceHalfDown: true,
+  averagePriceHalfDown: false,
 
   /**
    * `GET /v1/user/assets` の切り捨てが 1 単位ずれる。`toMinimumUnits()` が `toPrecision(15)` で
