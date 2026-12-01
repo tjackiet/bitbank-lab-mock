@@ -316,3 +316,86 @@ describe("残高の桁は切り捨て", () => {
     expect(await lockedJpy(price as number, amount as number)).toBe(want);
   });
 });
+
+/**
+ * ミューテーションテストで生き残った変異を殺すための検査（`src/routes/format.ts` の
+ * `formatAsset()` / `assetAmounts()` / `toMinimumUnits()` / `formatUnits()`）。
+ *
+ * どれも `docs/fidelity.md` に書いてある挙動で、テストが通っていなかった経路である。
+ */
+describe("資産の金額の端の値", () => {
+  const build = setupBuildTestServer();
+
+  type Asset = {
+    asset: string;
+    onhand_amount: string;
+    locked_amount: string;
+    free_amount: string;
+    stop_deposit: boolean;
+    stop_withdrawal: boolean;
+  };
+
+  async function assetsOf(state: ReturnType<typeof buildState>): Promise<Asset[]> {
+    const { fastify } = await build(state);
+    const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
+    return (res.json() as { data: { assets: Asset[] } }).data.assets;
+  }
+
+  // `docs/fidelity.md` の「資産応答の固定フィールド」節: 入出金を模さないので停止もしない。
+  // 型（boolean）しか見ていなかったので、`true` に変えても落ちなかった。
+  it("stop_deposit / stop_withdrawal はすべての資産で false", async () => {
+    const assets = await assetsOf(buildState({ balances: { jpy: 1, sol: 2 } }));
+    expect(assets.length).toBeGreaterThan(10);
+    for (const a of assets) {
+      expect([a.asset, a.stop_deposit, a.stop_withdrawal]).toEqual([a.asset, false, false]);
+    }
+  });
+
+  // `docs/fidelity.md` の「残高の桁」節: 負値はそのまま負で出し（不変量 6 の違反を表示で
+  // 隠さない）、**0 方向へ**切り捨てる。負の残高は壊れた状態ファイルからしか来ないので、
+  // 符号の扱いを外しても落ちるテストが無かった。
+  it("負の残高は符号を保ったまま 0 方向へ切り捨てる", async () => {
+    const assets = await assetsOf(
+      buildState({ balances: { jpy: -1.23456, btc: -5, xrp: -1.5e-8, eth: -1e21 } }),
+    );
+    const pick = (name: string) => assets.find((a) => a.asset === name);
+    // 指数表記（`-1e+21`）を桁合わせする側の経路でも符号を落とさない。
+    expect(pick("eth")?.onhand_amount).toBe("-1000000000000000000000.00000000");
+    expect(pick("jpy")?.onhand_amount).toBe("-1.2345");
+    expect(pick("jpy")?.free_amount).toBe("-1.2345");
+    expect(pick("btc")?.onhand_amount).toBe("-5.00000000");
+    expect(pick("xrp")?.onhand_amount).toBe("-0.00000001");
+  });
+
+  // 同じ節: 非有限な値（壊れた state）だけは丸めずそのまま出し、異常を隠さない。
+  it("非有限の残高・拘束額は丸めずにそのまま出す", async () => {
+    const assets = await assetsOf(
+      buildState({
+        balances: { jpy: 1000, btc: Number.POSITIVE_INFINITY },
+        // 価格が Infinity の買いは拘束額が Infinity になる。
+        orders: [buildOrder({ id: "1", price: Number.POSITIVE_INFINITY, startAmount: 1 })],
+      }),
+    );
+    const jpy = assets.find((a) => a.asset === "jpy");
+    const btc = assets.find((a) => a.asset === "btc");
+    expect([jpy?.onhand_amount, jpy?.locked_amount, jpy?.free_amount]).toEqual([
+      "1000",
+      "Infinity",
+      "-Infinity",
+    ]);
+    expect([btc?.onhand_amount, btc?.free_amount]).toEqual(["Infinity", "Infinity"]);
+  });
+
+  // 同じ節: 倍精度の乗除を挟まないので、桁の多い残高でも指数表記に落ちず、整数部も削れない。
+  // `1e15` 以上の 16 桁の値（塵を落とす `toPrecision(15)` を当てると整数部が丸まる）と、
+  // `toString()` が指数表記（`1e+21`）になる値。
+  it("16 桁の残高と、toString が指数表記になる残高も固定桁で正確に出す", async () => {
+    const assets = await assetsOf(
+      buildState({ balances: { jpy: 1_234_567_890_123_456, btc: 1e21 } }),
+    );
+    expect(assets.find((a) => a.asset === "jpy")?.onhand_amount).toBe("1234567890123456.0000");
+    expect(assets.find((a) => a.asset === "btc")?.onhand_amount).toBe(
+      "1000000000000000000000.00000000",
+    );
+  });
+});
