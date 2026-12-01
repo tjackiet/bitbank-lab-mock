@@ -47,11 +47,10 @@ export const KNOWN_BUGS = {
 
   /**
    * `POST /_control/orders/:id/fill` に残量ちょうどの `amount` を渡すと、倍精度の残量
-   * （`0.3 − 0.1 = 0.19999999999999998`）より大きいとして `INVALID_AMOUNT` で断られる。
-   * `docs/fidelity.md` の「control の fill / tick 検証」節が断るのは残量**超過**だけ。
-   * フラグが立っている間は、操作列が残量ちょうどの数量指定を作らない。
+   * （`0.3 − 0.1 = 0.19999999999999998`）より大きいとして `INVALID_AMOUNT` で断られていた。
+   * **直した**（残量との比較を数量の格子の上で行う。`src/routes/control.ts`）。
    */
-  fillExactRemainingRejected: true,
+  fillExactRemainingRejected: false,
 
   /**
    * 数量の格子（4 桁）に載った数量でも、`6710.8864`（スケール後 `2^26`）以上だと `40001` で

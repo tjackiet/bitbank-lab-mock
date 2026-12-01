@@ -288,6 +288,67 @@ describe("/_control routes", () => {
     expect(activeOrders(store.state())).toHaveLength(1);
   });
 
+  /**
+   * 残量ちょうどの数量指定（`docs/fidelity.md` の「control の fill / tick 検証」節）。
+   *
+   * 倍精度の残量は部分約定の後に正確な値からずれる。改訂前は `amount > remaining` と素で
+   * 比べていたので、`0.3` から `0.1` を約定した後の残量 `0.2` を渡すと、倍精度の残量
+   * `0.19999999999999998` より大きいとして断られていた。大きな数量ではずれが `1e-12` を
+   * 超え（`9000.3 − 0.1 = 9000.199999999999`）、`fillOrder` の全約定のクランプにも届かない。
+   */
+  it.each([
+    { start: 0.3, first: 0.1, rest: 0.2, restText: "0.2000" },
+    { start: 9000.3, first: 0.1, rest: 9000.2, restText: "9000.2000" },
+  ])("$start から $first を約定した後、残量ちょうどの $rest を約定できる", async (c) => {
+    const { fastify, store } = await setup(
+      buildState({
+        balances: { jpy: 0, btc: c.start },
+        orders: [buildOrder({ id: "1", side: "sell", price: 5_000_000, startAmount: c.start })],
+      }),
+    );
+    const first = await fastify.inject({
+      method: "POST",
+      url: "/_control/orders/1/fill",
+      payload: { amount: c.first },
+    });
+    expect(first.statusCode).toBe(200);
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/orders/1/fill",
+      payload: { amount: c.rest },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const body = res.json() as { order: Record<string, unknown>; trade: Record<string, unknown> };
+    expect(body.order.status).toBe("FULLY_FILLED");
+    expect(body.order.remaining_amount).toBe("0.0000");
+    expect(body.trade.amount).toBe(c.restText);
+    expect(store.state().orders[0]?.executedAmount).toBe(c.start);
+  });
+
+  // 格子の上で 1 単位でも多ければ、従来どおり残量超過として断る（状態は変えない）。
+  it("残量を格子の 1 単位でも超える数量は断る", async () => {
+    const { fastify, store } = await setup(
+      buildState({
+        balances: { jpy: 0, btc: 0.3 },
+        orders: [buildOrder({ id: "1", side: "sell", price: 5_000_000, startAmount: 0.3 })],
+      }),
+    );
+    await fastify.inject({
+      method: "POST",
+      url: "/_control/orders/1/fill",
+      payload: { amount: 0.1 },
+    });
+    const before = JSON.stringify(store.state());
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/orders/1/fill",
+      payload: { amount: 0.2001 },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: "INVALID_AMOUNT" });
+    expect(JSON.stringify(store.state())).toBe(before);
+  });
+
   it("returns 400 when amount has extra digits", async () => {
     const { fastify, store } = await setup();
     const res = await fastify.inject({
