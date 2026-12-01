@@ -436,3 +436,37 @@ describe("約定で減った残高の塵", () => {
     expect(body.data.assets.find((a) => a.asset === "xrp")?.onhand_amount).toBe(c.want);
   });
 });
+
+/**
+ * 整数のわずか手前の指値の拘束額（`docs/fidelity.md` の「残高の桁」節の限界）。桁検査は整数から
+ * `1e-8` 未満のずれを許すので、`49.999999999` 円の指値も 0 桁の価格として通る。拘束額の正確な値
+ * `49.999999999 × 0.575 × 1.0012 = 28.78449999942…` は jpy の塵の幅（`5e-9`）の内側で格子点の
+ * 手前にあるので、切り捨てではなく `28.7845` を出す（50 円の指値と同じ表示）。**記録した挙動**で、
+ * 正しい切り捨て（`28.7844`）にするのは整数の最小単位への移行（Phase 2）の範囲。
+ */
+describe("整数のわずか手前の指値の拘束額", () => {
+  const build = setupBuildTestServer();
+
+  it("49.999999999 円の指値は 50 円と同じ拘束額を出す", async () => {
+    const { fastify } = await build(buildState({ balances: { jpy: 100 } }));
+    const order = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: {
+        pair: "btc_jpy",
+        amount: "0.575",
+        price: "49.999999999",
+        side: "buy",
+        type: "limit",
+      },
+    });
+    expect((order.json() as { success: number }).success).toBe(1);
+    const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
+    const body = res.json() as {
+      data: { assets: Array<{ asset: string; locked_amount: string; free_amount: string }> };
+    };
+    const jpy = body.data.assets.find((a) => a.asset === "jpy");
+    expect(jpy?.locked_amount).toBe("28.7845");
+    expect(jpy?.free_amount).toBe("71.2155");
+  });
+});
