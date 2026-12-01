@@ -177,8 +177,6 @@ describe("格子に載った量の部分約定を重ねても、数量の文字�
  * `1000.4999999999999`）、横断のテストでは操作列がこの形を作ることがまれなので、狙って作る。
  */
 describe("ちょうど半分の平均約定価格は大きい側へ倒す", () => {
-  const build = setupBuildTestServer();
-
   it("同じ数量を p と p + 1 で約定させると p + 1", async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -187,29 +185,35 @@ describe("ちょうど半分の平均約定価格は大きい側へ倒す", () =
         async (priceUnits, amountUnits) => {
           const price = px(priceUnits);
           const half = amt(amountUnits);
-          const { fastify } = await build(
+          await withTestServer(
             buildState({ balances: { jpy: 0, btc: toNumber(half * 2n) }, lastTickAt: START }),
             {},
             { controlEnabled: true, fillMode: "manual", clockMode: "virtual" },
-          );
-          const placed = await call(fastify, "POST", "/v1/user/spot/order", {
-            pair: "btc_jpy",
-            side: "sell",
-            type: "limit",
-            amount: formatDec(half * 2n, AMOUNT_DIGITS),
-            price: formatDec(price, PRICE_DIGITS),
-          });
-          const id = (placed.body.data as Json).order_id as number;
-          for (const at of [price, price + px(1n)]) {
-            const res = await call(fastify, "POST", `/_control/orders/${id}/fill`, {
-              amount: formatDec(half, AMOUNT_DIGITS),
-              price: formatDec(at, PRICE_DIGITS),
-            });
-            expect(res.status, JSON.stringify(res.body)).toBe(200);
-          }
-          const got = await call(fastify, "GET", `/v1/user/spot/order?pair=btc_jpy&order_id=${id}`);
-          expect((got.body.data as Json).average_price).toBe(
-            formatDec(price + px(1n), PRICE_DIGITS),
+            async ({ fastify }) => {
+              const placed = await call(fastify, "POST", "/v1/user/spot/order", {
+                pair: "btc_jpy",
+                side: "sell",
+                type: "limit",
+                amount: formatDec(half * 2n, AMOUNT_DIGITS),
+                price: formatDec(price, PRICE_DIGITS),
+              });
+              const id = (placed.body.data as Json).order_id as number;
+              for (const at of [price, price + px(1n)]) {
+                const res = await call(fastify, "POST", `/_control/orders/${id}/fill`, {
+                  amount: formatDec(half, AMOUNT_DIGITS),
+                  price: formatDec(at, PRICE_DIGITS),
+                });
+                expect(res.status, JSON.stringify(res.body)).toBe(200);
+              }
+              const got = await call(
+                fastify,
+                "GET",
+                `/v1/user/spot/order?pair=btc_jpy&order_id=${id}`,
+              );
+              expect((got.body.data as Json).average_price).toBe(
+                formatDec(price + px(1n), PRICE_DIGITS),
+              );
+            },
           );
         },
       ),
