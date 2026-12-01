@@ -166,6 +166,60 @@ describe("格子に載った量の部分約定を重ねても、数量の文字�
 });
 
 /**
+ * 平均約定価格がちょうど価格桁の半分になる約定（`docs/fidelity.md` の「平均約定価格の丸め」節:
+ * 四捨五入で、ちょうど半分は大きい側）。
+ *
+ * 同じ数量 `u` を価格 `p` と `p + 1` で 1 本ずつ約定させると、10 進の平均は `p + 0.5` ちょうどに
+ * なる。倍精度の割り算はこれを半分の手前に落とすことがあり（`p = 1000, u = 0.0023` で
+ * `1000.4999999999999`）、横断のテストでは操作列がこの形を作ることがまれなので、狙って作る。
+ */
+describe("ちょうど半分の平均約定価格は大きい側へ倒す", () => {
+  it("同じ数量を p と p + 1 で約定させると p + 1", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.bigInt({ min: 1n, max: 99_999_999n }),
+        fc.bigInt({ min: 1n, max: 50_000n }),
+        async (priceUnits, amountUnits) => {
+          const price = px(priceUnits);
+          const half = amt(amountUnits);
+          await withTestServer(
+            buildState({ balances: { jpy: 0, btc: toNumber(half * 2n) }, lastTickAt: START }),
+            {},
+            { controlEnabled: true, fillMode: "manual", clockMode: "virtual" },
+            async ({ fastify }) => {
+              const placed = await call(fastify, "POST", "/v1/user/spot/order", {
+                pair: "btc_jpy",
+                side: "sell",
+                type: "limit",
+                amount: formatDec(half * 2n, AMOUNT_DIGITS),
+                price: formatDec(price, PRICE_DIGITS),
+              });
+              const id = (placed.body.data as Json).order_id as number;
+              for (const at of [price, price + px(1n)]) {
+                const res = await call(fastify, "POST", `/_control/orders/${id}/fill`, {
+                  amount: formatDec(half, AMOUNT_DIGITS),
+                  price: formatDec(at, PRICE_DIGITS),
+                });
+                expect(res.status, JSON.stringify(res.body)).toBe(200);
+              }
+              const got = await call(
+                fastify,
+                "GET",
+                `/v1/user/spot/order?pair=btc_jpy&order_id=${id}`,
+              );
+              expect((got.body.data as Json).average_price).toBe(
+                formatDec(price + px(1n), PRICE_DIGITS),
+              );
+            },
+          );
+        },
+      ),
+      fcParams(60),
+    );
+  }, 60_000);
+});
+
+/**
  * 残量ちょうどを数量で指定した約定。倍精度の残量は `0.3 − 0.1 = 0.19999999999999998` のように
  * 正確な値より小さくなることがあり、「残量超過」と取り違えられる。
  *
