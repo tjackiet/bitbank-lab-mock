@@ -92,6 +92,17 @@ describe("GET /_stream/private", () => {
     expect((await rec.closed).code).toBe(1009);
   });
 
+  // 上限はフレームごとではなくメッセージの合計に掛かる（`ws` の `maxPayload`）。
+  // 512 バイトのフレーム 3 つは、どれも上限以下だが、合計 1536 バイトで閉じる。
+  it("分割して送ったメッセージは、合計が上限を超えると 1009 で閉じる", async () => {
+    const { fastify } = await build(buildState(), {}, { fillMode: "manual" });
+    const { ws, ...rec } = await connectStream(fastify);
+    ws.send("x".repeat(512), { fin: false });
+    ws.send("x".repeat(512), { fin: false });
+    ws.send("x".repeat(512), { fin: true });
+    expect((await rec.closed).code).toBe(1009);
+  });
+
   it("サーバを閉じると接続も閉じ、以後の状態の変化で投げない", async () => {
     const { fastify, store } = await build(buildState(), {}, { fillMode: "manual" });
     const { ws, ...rec } = await connectStream(fastify);
