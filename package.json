@@ -7,7 +7,7 @@
   "author": "tjackiet",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tjackiet/bitbank-mock-api.git"
+    "url": "git+https://github.com/tjackiet/bitbank-lab-mock.git"
   },
   "scripts": {
     "dev": "tsx src/index.ts",

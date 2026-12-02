@@ -1,6 +1,6 @@
 # bitbank-lab-mock
 
-[![CI](https://github.com/tjackiet/bitbank-mock-api/actions/workflows/ci.yml/badge.svg)](https://github.com/tjackiet/bitbank-mock-api/actions/workflows/ci.yml)
+[![CI](https://github.com/tjackiet/bitbank-lab-mock/actions/workflows/ci.yml/badge.svg)](https://github.com/tjackiet/bitbank-lab-mock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 挙動確認・検証目的で作成している、bitbank Private REST API モック。注文の状態を持つ挙動確認用であり、**bitbank 公式のテスト環境ではない**。
@@ -46,8 +46,8 @@ bitbank Private REST API と同じパスで、発注・約定・取消・注文�
 Node.js 20 以上。
 
 ```bash
-git clone https://github.com/tjackiet/bitbank-mock-api.git
-cd bitbank-mock-api
+git clone https://github.com/tjackiet/bitbank-lab-mock.git
+cd bitbank-lab-mock
 npm ci
 BITBANK_MOCK_CONTROL=1 npm run dev
 ```
@@ -153,7 +153,7 @@ CI は `npm run lint` → `npm run typecheck` → `npm run coverage` を実行�
 
 ### 安全対策の補助性
 
-本ツールに実装されているバリデーション、`/_control/` のアクセス制限その他の安全対策は、誤操作を減らすための補助機能であり、その完全な防止を保証するものではありません。認証ヘッダは既定では検証せず、検証を有効にしても本物の API と同じ判定である保証はありません。本物の API キーとシークレットを本モックに向けたり、本モックに設定したりしないでください。
+本ツールに実装されているバリデーション、`/_control/` のアクセス制限その他の安全対策は、誤操作を減らすための補助機能であり、その完全な防止を保証するものではありません。認証ヘッダは既定では検証せず、検証を有効にしても実 API と同じ判定である保証はありません。実 API のキーとシークレットを本モックに向けたり、本モックに設定したりしないでください。
 
 ### 利用者の責任
 

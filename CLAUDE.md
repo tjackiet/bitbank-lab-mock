@@ -4,7 +4,7 @@
 
 ## プロジェクトの位置づけ
 
-- 挙動確認・検証目的で作成している bitbank Private REST API モック（パッケージ名 `bitbank-lab-mock`、リポジトリ名 `bitbank-mock-api`）。
+- 挙動確認・検証目的で作成している bitbank Private REST API モック（パッケージ名もリポジトリ名も `bitbank-lab-mock`）。
 - **bitbank 公式のテスト環境ではない。** 公開ドキュメントに準拠した近似で、動作保証はしない。bitbank バグバウンティプログラムの対象範囲外。
 - 実 API との差分は [`docs/fidelity.md`](docs/fidelity.md) に従う。**挙動の根拠は実装より先にこれを読む。**
 - 使い方の手引きは [`docs/operations.md`](docs/operations.md)（起動・認証・状態ファイル）、[`docs/control.md`](docs/control.md)（`/_control/`）、[`docs/private-stream.md`](docs/private-stream.md)。[`README.md`](README.md) は入口で、細部は書かない。挙動の細かい規則は `docs/fidelity.md` に、手順はこの 3 つに書く。
