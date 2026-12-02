@@ -1184,9 +1184,9 @@ private stream は PubNub ではなく WebSocket で配信する。接続先は 
 - 送るメソッドは `spot_order_new`、`spot_order`、`spot_trade`、`asset_update` の 4 つである。`spot_order_invalidation` は送らない（「private stream の `spot_order_invalidation`」節）
 - 接続した時点の状態は送らない。届くのは接続の後に起きた変化だけである。例外は保留したメッセージで、保留の後に接続した相手にも、接続前の変化が届く（「private stream の保留・再送」節）
 - クライアントが送ったフレームは読まずに捨てる。1024 バイトを超えるフレームが来たら close code `1009` で閉じる
-- `Origin` ヘッダがあり、そのホスト名が `localhost`、`127.0.0.1`、`[::1]` のどれでもない接続には、HTTP 403 と `{"error":"FORBIDDEN"}` を返す。upgrade かどうかに関わらず、ほかの判定より先に返す。ブラウザは WebSocket の接続に `Origin` を必ず付け、同一オリジンの制限を掛けないので、同じ PC のブラウザで開いた外部の Web ページが通知を読めないようにするためである。`Origin` の無い接続（ブラウザ以外のクライアント）と、`http://localhost:3000` のような手元のページからの接続は通す（「control のアクセス境界」節）
 - WebSocket の upgrade でない `GET /_stream/private` には、HTTP 426 と `{"error":"UPGRADE_REQUIRED"}` を返す
 - 新しい接続を受け付けない間（`POST /_control/stream/refuse` の後）は、upgrade かどうかに関わらず HTTP 503 と `{"error":"STREAM_REFUSED"}` を返す。426 より先に判定する（「private stream の切断」節）
+- `Origin` ヘッダがあり、そのホスト名が `localhost`、`127.0.0.1`、`[::1]` のどれでもない接続には、HTTP 403 と `{"error":"FORBIDDEN"}` を返す。upgrade かどうかに関わらず、ほかの判定より先に返す。ブラウザは WebSocket の接続に `Origin` を必ず付け、同一オリジンの制限を掛けないので、同じ PC のブラウザで開いた外部の Web ページが通知を読めないようにするためである。`Origin` の無い接続（ブラウザ以外のクライアント）と、`http://localhost:3000` のような手元のページからの接続は通す（「control のアクセス境界」節）
 
 モックが接続を切るのは次の場合だけで、close code で区別できる。
 
