@@ -1,6 +1,6 @@
 # 仕様書
 
-bitbank-lab-mock が外からどう見えるかを 1 つにまとめた文書です。このモックを実験環境として使い、その上に自分たちのクライアントや中間層を載せる人に向けて書いています。
+bitbank-lab-mock が外からどう見えるかを 1 つにまとめた文書です。このモックに対してクライアントを実装する人に向けて書いています。
 
 - 位置づけと免責は [`README.md`](../README.md) にあります。bitbank 公式のテスト環境ではありません。
 - この文書は要約です。細かい規則と実 API との差分は [`fidelity.md`](fidelity.md) にあり、食い違ったときはそちらに従います。
@@ -16,7 +16,7 @@ bitbank-lab-mock が外からどう見えるかを 1 つにまとめた文書で
 | private stream | `/_stream/private` | 注文・約定・残高の変化の push | メッセージの形は同じ。配信は PubNub ではなく WebSocket |
 | control | `/_control/...` | 約定させる・時計を動かす・障害を起こす | 対応するものは無い |
 
-互換を主張する範囲は `btc_jpy` の指値です。それ以外は動きますが、実 API と同じ挙動は保証しません（[`plan-a-readiness.md`](plan-a-readiness.md)）。
+互換を主張する範囲は `btc_jpy` の指値です。それ以外は動きますが、実 API と同じ挙動は保証しません。
 
 ## 2. 起動と動作モード
 
@@ -268,7 +268,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | 同時未約定の上限、残高不足 | 30 本発注して 31 本目、残高を超える発注 |
 | 初期状態へ戻す | reset |
 
-発注から約定、切断までの一連は [`examples/scenario-plan-a.sh`](../examples/scenario-plan-a.sh) で流せます。
+発注から約定、切断までの一連は [`examples/scenario-basic.sh`](../examples/scenario-basic.sh) で流せます。
 
 ## 11. 実装していないもの
 
@@ -296,4 +296,4 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ## 13. 版
 
-`package.json` の `version` は `0.1.0` のまま更新していません。渡すとき・報告するときは commit SHA を使います（[`operations.md`](operations.md) の「どのリビジョンを渡すか」）。
+`package.json` の `version` は `0.1.0` のまま更新していません。挙動を固定したいときは commit SHA を指定します（[`operations.md`](operations.md) の「版の指定」）。

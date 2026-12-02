@@ -67,7 +67,7 @@ curl -s -X POST localhost:14000/_control/stream/accept      # 受け付ける状
 curl -s -X POST localhost:14000/_control/stream/release     # 切っていた間の変化を届ける
 ```
 
-接続を受け付けない状態はメモリにだけあり、`POST /_control/reset` と再起動で受け付ける状態に戻ります。WebSocket を張らずに curl だけで実行できる部分（refuse・disconnect・切断中の 503・accept）は [`examples/scenario-plan-a.sh`](../examples/scenario-plan-a.sh) の後半にあります。
+接続を受け付けない状態はメモリにだけあり、`POST /_control/reset` と再起動で受け付ける状態に戻ります。WebSocket を張らずに curl だけで実行できる部分（refuse・disconnect・切断中の 503・accept）は [`examples/scenario-basic.sh`](../examples/scenario-basic.sh) の後半にあります。
 
 細かい規則は [`fidelity.md`](fidelity.md) の「private stream の切断」節にあります。
 

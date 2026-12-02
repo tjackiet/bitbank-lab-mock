@@ -1,6 +1,6 @@
 # 起動と運用
 
-起動の細部、約定のモード、認証ヘッダの検証、状態ファイルの扱い、MCP を通す確認、他の人へ渡すときのリビジョンの指定をまとめます。環境変数の一覧は [`README.md`](../README.md) の「環境変数」節です。
+起動の細部、約定のモード、認証ヘッダの検証、状態ファイルの扱い、MCP を通す確認、版の指定をまとめます。環境変数の一覧は [`README.md`](../README.md) の「環境変数」節です。
 
 ## 起動とポート
 
@@ -15,12 +15,12 @@ BITBANK_MOCK_CONTROL=1 npm run dev
 
 ## 再現シナリオ
 
-[`examples/scenario-plan-a.sh`](../examples/scenario-plan-a.sh) は、発注、残高の拘束、control からの約定、残高の減少を順に実行し、後半で private stream の refuse、disconnect、切断中の発注と照合、accept を確かめます。
+[`examples/scenario-basic.sh`](../examples/scenario-basic.sh) は、発注、残高の拘束、control からの約定、残高の減少を順に実行し、後半で private stream の refuse、disconnect、切断中の発注と照合、accept を確かめます。
 
 ```bash
 BITBANK_MOCK_CONTROL=1 npm run dev
 # 別端末
-./examples/scenario-plan-a.sh
+./examples/scenario-basic.sh
 ```
 
 `curl` だけで動きます（JSON の取り出しは `sed` / `grep`）。何度実行しても同じ値が出るよう、**先頭で `POST /_control/reset` を呼んで状態を初期化します。** 残しておきたい状態があるときは `BITBANK_MOCK_STATE_PATH` を分けてください。既定以外のポートで起動したときは、接続先を `BITBANK_MOCK_URL` で指定します。
@@ -101,7 +101,7 @@ v1 / v2 の状態ファイルを v3 へ移行した結果が不変量を破っ�
 
 ## MCP からモックまでを通す確認
 
-MCP サーバ [`tjackiet/bitbank-lab-mcp`](https://github.com/tjackiet/bitbank-lab-mcp) には、private API の接続先をこのモックへ向ける研究用の起動スクリプト（`lab/start.ts`）があります。[`examples/scenario-mcp-lab.mjs`](../examples/scenario-mcp-lab.mjs) は、そのスクリプトで MCP を起動して MCP のツールを呼び、MCP からモックまでの経路が通ることを確かめます。確かめるのは、確認を経た発注と取消、確認を拒否すると発注されないこと、部分約定、仮想時計の時刻、応答不明（`no_response`）、429 からの再試行、private stream の 12 項目です。
+MCP サーバ [`tjackiet/bitbank-lab-mcp`](https://github.com/tjackiet/bitbank-lab-mcp) には、private API の接続先をこのモックへ向ける検証用の起動スクリプト（`lab/start.ts`）があります。[`examples/scenario-mcp-lab.mjs`](../examples/scenario-mcp-lab.mjs) は、そのスクリプトで MCP を起動して MCP のツールを呼び、MCP からモックまでの経路が通ることを確かめます。確かめるのは、確認を経た発注と取消、確認を拒否すると発注されないこと、部分約定、仮想時計の時刻、応答不明（`no_response`）、429 からの再試行、private stream の 12 項目です。
 
 前提は 2 つです。欠けていれば、確認を始める前に理由を表示して止まります（終了コード 2）。
 
@@ -114,7 +114,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev
 MCP_LAB_DIR=<bitbank-lab-mcp の checkout> node examples/scenario-mcp-lab.mjs
 ```
 
-全部通れば `12/12 OK` と出て終了コード 0、NG があれば 1 です。`scenario-plan-a.sh` と同じく、**先頭で `POST /_control/reset` を呼んで状態を初期化します。**
+全部通れば `12/12 OK` と出て終了コード 0、NG があれば 1 です。`scenario-basic.sh` と同じく、**先頭で `POST /_control/reset` を呼んで状態を初期化します。**
 
 - MCP の確認（elicitation）には、このスクリプトが人の代わりに自動で応答します。MCP は発注と取消の前に確認への応答を必須にしていて、応答するのはクライアント側の役目だからです。確認の扱いは MCP の [`lab/README.md`](https://github.com/tjackiet/bitbank-lab-mcp/blob/main/lab/README.md) に従います
 - MCP に渡すキーとシークレットは `MCP_LAB_API_KEY` / `MCP_LAB_API_SECRET` で、既定はダミーの `lab-key` / `lab-secret` です。シェルの `BITBANK_API_KEY` / `BITBANK_API_SECRET` は読みません。本番に MCP を繋いでいると本番の鍵が入っていることがあるので、MCP には常にこの 2 つで上書きして渡します
@@ -122,14 +122,9 @@ MCP_LAB_DIR=<bitbank-lab-mcp の checkout> node examples/scenario-mcp-lab.mjs
 - 接続先は `BITBANK_MOCK_URL` で変えられます（ループバックだけ。MCP の起動スクリプトもループバック以外を受け付けません）
 - 判定は MCP の表示文言ではなく、MCP の `structuredContent` とモックの `GET /_control/state` で行います。MCP `66d9a69` の応答の形に依存するところは、スクリプトの冒頭に書いてあります
 
-## どのリビジョンを渡すか
+## 版の指定
 
 `package.json` の `version` は `0.1.0` のまま更新していません。`v0.1.0` タグの後も挙動は変わっています。
 
-- 渡すのは commit SHA です。タグでもブランチ名でもありません（`v0.1.0` の挙動は最新と違い、`main` は進むので、同じ名前が後から別の挙動を指します）
-- SHA は、渡すチェックアウトで `git rev-parse HEAD` を実行して取ります。最新の `main` を渡すなら、先に `git fetch origin main` してから `git rev-parse origin/main` を使います（remote-tracking ref は fetch するまで古いままなので、そうしないと渡した SHA と手元の内容がずれます）
-- 受け取った側が同じ SHA を `git checkout` すれば、挙動と [`fidelity.md`](fidelity.md) の記述がそろいます
-
-## Plan A とは
-
-Plan A は [`plan-lab-mock.md`](plan-lab-mock.md) が定める計画の段階名で、リリースの版数ではありません。計画文書に出てくる `R` と `Phase` の番号は、それぞれ計画側の要件番号と着手の順です。たとえば private stream は要件 `R4` にあたり、`Phase 5` として実装しました。README と、このディレクトリの手引き（`control.md`・`private-stream.md`・この文書）ではどちらの番号も使いません。
+- 挙動を固定したいときは commit SHA を指定します。`v0.1.0` の挙動は最新と違い、`main` は進むので、タグやブランチ名では同じ挙動を指せません
+- 同じ SHA を `git checkout` すれば、挙動と [`fidelity.md`](fidelity.md) の記述がそろいます

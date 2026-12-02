@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { freePort, spawnServer, waitForExit, waitUntilListening } from "../server-process.ts";
 
 /**
- * `examples/scenario-plan-a.sh` を実際に流す。
+ * `examples/scenario-basic.sh` を実際に流す。
  *
  * このスクリプトは README（「[試す](../../README.md)」の手順）と
  * `docs/plan-a-readiness.md` が**最初に流してほしい**と書いているデモで、`set -euo pipefail` と
@@ -16,7 +16,7 @@ import { freePort, spawnServer, waitForExit, waitUntilListening } from "../serve
  * 応答の形が変わっても、経路の名前が変わっても、気付くのはこれを手で流した人だけだった。
  * 検査を持っているスクリプトを走らせないのは、検査を書いていないのと同じである。
  *
- * ここが見るのは**スクリプト自身**で、同じ流れの結合テスト（`tests/scenarios/plan-a.test.ts`）
+ * ここが見るのは**スクリプト自身**で、同じ流れの結合テスト（`tests/scenarios/basic.test.ts`）
  * とは別物である。あちらは `inject()` で組み上げたサーバを叩くので、実際に listen した口、
  * curl から見た応答、`BITBANK_MOCK_CONTROL=1` のときに fillMode が manual になる既定の配線を
  * 通らない。ここはそれらを全部通る。
@@ -25,7 +25,7 @@ import { freePort, spawnServer, waitForExit, waitUntilListening } from "../serve
  * 落ちた回でもサーバを確実に片付けるため（`afterEach`）。
  */
 
-const SCRIPT = "examples/scenario-plan-a.sh";
+const SCRIPT = "examples/scenario-basic.sh";
 
 /** スクリプトを流して、終了コードと出力を返す。 */
 function runScript(env: NodeJS.ProcessEnv): Promise<{
@@ -56,7 +56,7 @@ function runScript(env: NodeJS.ProcessEnv): Promise<{
 
 // Windows では前提が 2 つ崩れる（`bash` が居ることと、実行ビットが git から復元されること）。
 // CI は ubuntu で、ここが守るのは POSIX の実行手順なので、そちらでだけ走らせる。
-describe.skipIf(process.platform === "win32")("examples/scenario-plan-a.sh", () => {
+describe.skipIf(process.platform === "win32")("examples/scenario-basic.sh", () => {
   let dir: string | null = null;
   let child: ChildProcess | null = null;
 
@@ -71,7 +71,7 @@ describe.skipIf(process.platform === "win32")("examples/scenario-plan-a.sh", () 
   });
 
   it("実行できる形で置かれている", () => {
-    // README は `./examples/scenario-plan-a.sh` と書いている。実行ビットが落ちると
+    // README は `./examples/scenario-basic.sh` と書いている。実行ビットが落ちると
     // その手順だけが黙って壊れる（`bash <file>` で流す下のテストは気付かない）。
     expect(statSync(SCRIPT).mode & 0o111).not.toBe(0);
   });

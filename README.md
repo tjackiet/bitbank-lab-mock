@@ -55,7 +55,7 @@ BITBANK_MOCK_CONTROL=1 npm run dev
 既定では `http://127.0.0.1:14000` で待ち受けます。発注から約定、残高の変化までの一連の流れは、別の端末で次を実行すると確かめられます。
 
 ```bash
-./examples/scenario-plan-a.sh
+./examples/scenario-basic.sh
 ```
 
 ポートの変え方などは [`docs/operations.md`](docs/operations.md) にあります。**本番の API キーとシークレットは、このモックに向けないでください。**
@@ -107,11 +107,9 @@ bitbank Private REST API に対応する互換ルートは次のとおりです�
 | --- | --- |
 | [`docs/spec.md`](docs/spec.md) | 仕様書。外から見た挙動の全体を 1 つにまとめた要約 |
 | [`docs/fidelity.md`](docs/fidelity.md) | 実 API との差分と、挙動の細かい規則。挙動の根拠はここに従う |
-| [`docs/operations.md`](docs/operations.md) | 起動の細部、約定のモード、認証ヘッダの検証、状態ファイル、MCP を通す確認、渡すリビジョンの決め方 |
+| [`docs/operations.md`](docs/operations.md) | 起動の細部、約定のモード、認証ヘッダの検証、状態ファイル、MCP を通す確認、版の指定 |
 | [`docs/control.md`](docs/control.md) | `/_control/` の経路の一覧と、障害の再現・仮想時計の使い方 |
 | [`docs/private-stream.md`](docs/private-stream.md) | private stream の繋ぎ方、届くメッセージ、注意点 |
-| [`docs/plan-a-readiness.md`](docs/plan-a-readiness.md) | 何がどこまでできるかを、根拠つきでまとめたもの |
-| [`docs/plan-lab-mock.md`](docs/plan-lab-mock.md) | 計画と設計判断。「Plan A」はここが定める計画の段階名 |
 
 ## `mock-bitbankcc` との棲み分け
 

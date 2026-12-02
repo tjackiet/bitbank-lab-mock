@@ -9,13 +9,12 @@
 - 実 API との差分は [`docs/fidelity.md`](docs/fidelity.md) に従う。**挙動の根拠は実装より先にこれを読む。**
 - 使い方の手引きは [`docs/operations.md`](docs/operations.md)（起動・認証・状態ファイル）、[`docs/control.md`](docs/control.md)（`/_control/`）、[`docs/private-stream.md`](docs/private-stream.md)。[`README.md`](README.md) は入口で、細部は書かない。挙動の細かい規則は `docs/fidelity.md` に、手順はこの 3 つに書く。
 - 外から見た挙動の要約は [`docs/spec.md`](docs/spec.md)（仕様書）。要約なので、挙動を変えたら `docs/fidelity.md` と合わせてこちらも直す。簡潔に保ち、細かい規則は書き加えずに `docs/fidelity.md` に書く。
-- 計画と設計判断は [`docs/plan-lab-mock.md`](docs/plan-lab-mock.md)。[`docs/design.md`](docs/design.md) は Plan A 以前の設計メモ（履歴。実装と食い違う箇所の一覧が冒頭にある）で、根拠には使わない。
 
 ## コマンド
 
 | コマンド | 実行内容 |
 | --- | --- |
-| `npm test` | `vitest run`（カバレッジは測らない。手元で素早く繰り返す用）。`examples/scenario-plan-a.sh` を実プロセスのサーバへ流すテストがあるので、`bash` と `curl` が要る |
+| `npm test` | `vitest run`（カバレッジは測らない。手元で素早く繰り返す用）。`examples/scenario-basic.sh` を実プロセスのサーバへ流すテストがあるので、`bash` と `curl` が要る |
 | `npm run coverage` | `vitest run --coverage`。閾値は `vitest.config.ts` にあり、下回ると終了コード 1。`src/index.ts` は計測から外す（`tests/index.test.ts` が子プロセスで検証するので v8 が追えず 0% と出るため） |
 | `npm run typecheck` | `tsc --noEmit`（`src/**/*` と `tests/**/*` と `vitest.config.ts`） |
 | `npm run lint` | `biome ci . --error-on-warnings`。整形・lint・import の並びを見る。警告もエラー扱いなので、Biome が警告を 1 つでも出せば失敗する |
