@@ -55,6 +55,24 @@ describe("pair precision", () => {
     expect(fitsDigits(123456789.12345, 4)).toBe(false);
   });
 
+  /**
+   * 0 でないのに最小単位の 0 個ぶんへ丸まる値は断る（`docs/fidelity.md` の「数量・価格の精度」節）。
+   *
+   * 許容幅は格子点の近くの塵を通すためのものだが、0 も格子点なので、改訂前は「最小単位に
+   * 満たない値」まで通していた。0 そのものと、最小単位ちょうど、格子点に塵が乗った値は通す。
+   */
+  it("rejects non-zero values that round to zero units", () => {
+    expect(fitsDigits(5e-13, 4)).toBe(false);
+    expect(fitsDigits(-5e-13, 4)).toBe(false);
+    expect(fitsDigits(5e-9, 0)).toBe(false);
+    expect(fitsDigits(Number.MIN_VALUE, 4)).toBe(false);
+    expect(fitsDigits(0, 4)).toBe(true);
+    expect(fitsDigits(0, 0)).toBe(true);
+    expect(fitsDigits(0.0001, 4)).toBe(true);
+    expect(fitsDigits(0.0001 + 1e-14, 4)).toBe(true);
+    expect(fitsDigits(1, 0)).toBe(true);
+  });
+
   it("formats amounts and prices to fixed decimals", () => {
     expect(formatAmount("btc_jpy", 0.001)).toBe("0.0010");
     expect(formatPrice("btc_jpy", 5_000_000.4)).toBe("5000000");

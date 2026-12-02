@@ -487,6 +487,39 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
     expect(await post({ ...base, price: {} })).toBe(40020);
   });
 
+  // `Number()` なら数として読める値（`true` → 1、`"0x10"` → 16、`[0.5]` → 0.5）。改訂前は
+  // どれも `success: 1` で注文になっていた（`docs/fidelity.md` の「パラメータの型強制」節）。
+  it.each([
+    ["真偽値", true],
+    ["16 進の文字列", "0x10"],
+    ["要素 1 つの配列", ["0.001"]],
+  ])("amount / price が %s なら 40001 / 40020", async (_label, v) => {
+    expect(await post({ ...base, side: "sell", amount: v })).toBe(40001);
+    expect(await post({ ...base, price: v })).toBe(40020);
+  });
+
+  // 0 でないのに最小単位へ丸めると 0 になる値。`> 0` の検査も桁の検査の許容幅も通るので、
+  // 改訂前は数量 `"0.0000"`・価格 `"0"` の注文になっていた。
+  it("最小単位に満たない amount / price は 40001 / 40020", async () => {
+    expect(await post({ ...base, amount: "5e-13" })).toBe(40001);
+    expect(await post({ ...base, amount: "0.00000000000005" })).toBe(40001);
+    expect(await post({ ...base, price: "5e-9" })).toBe(40020);
+  });
+
+  it("成行に添えた price: null / 空文字は無視して約定させる", async () => {
+    for (const price of [null, ""]) {
+      const { fastify } = await build(buildState({ balances: { jpy: 10_000_000 } }), {
+        btc_jpy: [candle(Date.now() - 60_000, 4_990_000, 5_010_000, 4_980_000, 5_000_000)],
+      });
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/v1/user/spot/order",
+        payload: { pair: "btc_jpy", amount: "0.001", side: "buy", type: "market", price },
+      });
+      expect(res.json()).toMatchObject({ success: 1, data: { status: "FULLY_FILLED" } });
+    }
+  });
+
   // `pair` がスキーマで落ちる経路は「あって文字列でない」だけである（欠落は上流の
   // `missingCreateOrderCode()` が `30009` で先に拾う）。だから `40017` に寄せられる。
   it("pair が文字列でなければ 40017", async () => {

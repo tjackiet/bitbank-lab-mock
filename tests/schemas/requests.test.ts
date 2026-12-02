@@ -132,4 +132,97 @@ describe("本文の数値（numStr）", () => {
       CreateOrderRequestSchema.safeParse({ ...base, type: "market", amount: "0.001" }).success,
     ).toBe(true);
   });
+
+  /**
+   * `Number()` が数として読めても、数値でも 10 進表記の文字列でもないものは落とす。
+   *
+   * 改訂前は `z.coerce.number()` に任せていたので、`true` は 1、`"0x10"` は 16、`[0.5]` は 0.5 の
+   * 発注になった。対照として各値が `Number()` では有限の数になることを先に確かめる（そうで
+   * なければ、改訂前から落ちていた値を並べているだけになる）。
+   */
+  it.each([
+    ["真偽値", true],
+    ["16 進", "0x10"],
+    ["2 進", "0b11"],
+    ["8 進", "0o17"],
+    ["要素 1 つの配列", [0.5]],
+    ["要素 1 つの配列（文字列）", ["0.5"]],
+    ["Date", new Date(1)],
+  ])("`Number()` が読めるだけの値は落とす: %s", (_label, v) => {
+    expect(Number.isFinite(Number(v)) && Number(v) > 0).toBe(true);
+    const amount = CreateOrderRequestSchema.safeParse({ ...base, amount: v, price: "1" });
+    expect(amount.success).toBe(false);
+    if (!amount.success) expect(amount.error.issues.map((i) => i.path[0])).toEqual(["amount"]);
+    const price = CreateOrderRequestSchema.safeParse({ ...base, amount: "1", price: v });
+    expect(price.success).toBe(false);
+    if (!price.success) expect(price.error.issues.map((i) => i.path[0])).toEqual(["price"]);
+  });
+
+  it.each([
+    ["小数点から始まる", ".5", 0.5],
+    ["小数点で終わる", "5.", 5],
+    ["指数", "1e-3", 0.001],
+    ["指数（大文字・符号つき）", "2.5E+2", 250],
+    ["正の符号", "+0.25", 0.25],
+    ["前後の空白", " 0.25\n", 0.25],
+  ])("10 進表記の文字列は受ける: %s", (_label, v, expected) => {
+    const r = CreateOrderRequestSchema.safeParse({ ...base, amount: v, price: v });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.amount).toBe(expected);
+      expect(r.data.price).toBe(expected);
+    }
+  });
+
+  it.each([
+    ["空白だけ", "  "],
+    ["数字の間の空白", "1 000"],
+    ["桁区切り", "1,000"],
+    ["符号だけ", "-"],
+    ["小数点だけ", "."],
+    ["指数だけ", "e5"],
+    ["Infinity", "Infinity"],
+    ["NaN", "NaN"],
+  ])("10 進表記でない文字列は落とす: %s", (_label, v) => {
+    expect(CreateOrderRequestSchema.safeParse({ ...base, amount: v, price: "1" }).success).toBe(
+      false,
+    );
+    expect(CreateOrderRequestSchema.safeParse({ ...base, amount: "1", price: v }).success).toBe(
+      false,
+    );
+  });
+
+  /**
+   * 長い数字列の判定が、桁数の 2 乗の時間にならない。
+   *
+   * `\d+\.?\d*` のように 2 つの `\d` が同じ数字列を取り合う形だと、末尾で不一致になる入力の
+   * 判定が 2 乗になる（実測: 2 万桁で 220 ms、20 万桁なら 20 秒を超える）。同期の処理なので、
+   * その間ほかの要求が待たされる。上限は実測（1 ms 未満）から十分離して置く。
+   */
+  it("長い数字列でも判定が詰まらない", () => {
+    const digits = "1".repeat(200_000);
+    const started = performance.now();
+    for (const v of [`${digits}x`, `${digits}.${digits}x`, `1e${digits}x`]) {
+      expect(CreateOrderRequestSchema.safeParse({ ...base, amount: v, price: v }).success).toBe(
+        false,
+      );
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  // 成行に `price: null` / `price: ""` を添える形は改訂前から通っていた（`price` は使わない）。
+  // 指値ではこの 2 つは欠落としてルートが先に `30012` で断るので、スキーマには届かない。
+  it.each([
+    ["null", null],
+    ["空文字", ""],
+  ])("`price` の %s は未指定として扱う", (_label, v) => {
+    const r = CreateOrderRequestSchema.safeParse({
+      ...base,
+      type: "market",
+      amount: "0.001",
+      price: v,
+    });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.price).toBeUndefined();
+  });
 });

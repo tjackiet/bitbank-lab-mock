@@ -17,16 +17,34 @@ import { loadOrInitDefault } from "./store/session.ts";
 const DEFAULT_PORT = 14000;
 const DEFAULT_INITIAL_JPY = 1_000_000;
 
-function parsePort(argv: string[]): number {
-  const isValidPort = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= 65535;
+/**
+ * listen ポートを決める。`serve --port` が `BITBANK_MOCK_PORT` より先で、どちらも無ければ
+ * `14000`。**指定があるのに読めないときは、既定へ落とさずに断る**（`{ error }`）。
+ *
+ * 改訂前は読めない値（`abc` / `0` / `70000` / 値の無い `--port`）を黙って捨て、次の候補か
+ * `14000` で起動していた。**指定したつもりのポートとは別のポートで動く**ので、利用側は繋がらない
+ * 理由を起動ログから探すことになり、`14000` に別のモックが居れば起動時の排他か `EADDRINUSE` で
+ * 落ちる。仮想時計や認証の設定と同じく、矛盾した指定は状態ファイルに触れる前に断る。
+ *
+ * 読むのは 10 進の数字だけの並び（`Number()` は `0x50` や `8e3` も数として読むので使わない）。
+ */
+function parsePort(argv: string[]): number | { error: string } {
+  const parse = (raw: string): number | null => {
+    if (!/^\d+$/.test(raw)) return null;
+    const n = Number(raw);
+    return n >= 1 && n <= 65535 ? n : null;
+  };
   const i = argv.indexOf("--port");
-  if (i >= 0 && argv[i + 1]) {
-    const n = Number(argv[i + 1]);
-    if (isValidPort(n)) return n;
+  if (i >= 0) {
+    const raw = argv[i + 1];
+    if (raw === undefined) return { error: "--port に値がありません" };
+    const n = parse(raw);
+    return n ?? { error: `--port ${JSON.stringify(raw)}` };
   }
-  if (process.env.BITBANK_MOCK_PORT) {
-    const n = Number(process.env.BITBANK_MOCK_PORT);
-    if (isValidPort(n)) return n;
+  const env = process.env.BITBANK_MOCK_PORT;
+  if (env !== undefined && env !== "") {
+    const n = parse(env);
+    return n ?? { error: `BITBANK_MOCK_PORT=${JSON.stringify(env)}` };
   }
   return DEFAULT_PORT;
 }
@@ -39,6 +57,10 @@ async function main() {
     process.exit(1);
   }
   const port = parsePort(argv);
+  if (typeof port !== "number") {
+    console.error(`ポートは 1 から 65535 の整数で指定してください: ${port.error}`);
+    process.exit(1);
+  }
   const control = isControlEnabled();
   const mode = fillMode();
   const clock = clockMode();
