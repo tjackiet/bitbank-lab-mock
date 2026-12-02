@@ -1310,8 +1310,14 @@ describe("SessionStore の状態の差し替えの通知", () => {
  * tick が古い前提で状態を書き換えないことを見る。
  */
 describe("足の取得を待っている間に状態が変わった tick", () => {
-  /** 1 回目の取得だけを止められる `fetchCandles`。 */
-  function gatedFetch(candles: ReturnType<typeof candle>[] = []) {
+  /**
+   * 1 回目の取得だけを止められる `fetchCandles`。2 回目以降が返す足は `later` で変えられる
+   * （省くと 1 回目と同じ）。
+   */
+  function gatedFetch(
+    candles: ReturnType<typeof candle>[] = [],
+    later: ReturnType<typeof candle>[] = candles,
+  ) {
     let entered!: () => void;
     let resume!: () => void;
     const waiting = new Promise<void>((resolve) => {
@@ -1326,8 +1332,9 @@ describe("足の取得を待っている間に状態が変わった tick", () =>
       if (calls === 1) {
         entered();
         await gate;
+        return { success: true, data: candles };
       }
-      return { success: true, data: candles };
+      return { success: true, data: later };
     };
     return { fetchCandles, waiting, resume };
   }
@@ -1352,7 +1359,9 @@ describe("足の取得を待っている間に状態が変わった tick", () =>
 
   it("遅れて終わった tick の約定は反映し、時計だけ新しいほうを残す", async () => {
     // T0 に始まる足（T0+1 分に確定）で、既存の買い注文（指値 5,000,000）が約定する。
-    const { fetchCandles, waiting, resume } = gatedFetch([candle(T0, 100, 100, 100, 100)]);
+    // この足を受け取るのは遅れて終わる tick だけで、新しいほうの tick の取得は足を返さない。
+    // 約定が残るなら、それは遅れて終わった tick が反映したものである。
+    const { fetchCandles, waiting, resume } = gatedFetch([candle(T0, 100, 100, 100, 100)], []);
     const store = new SessionStore(
       buildState({
         balances: { jpy: 100_000_000 },
@@ -1365,8 +1374,9 @@ describe("足の取得を待っている間に状態が変わった tick", () =>
       store.tick(T0 + MIN),
       (async () => {
         await waiting;
-        // 新しいほうの tick の取得は足を返さない（2 回目以降は止めないが、同じ足を返す）。
         await store.tick(T0 + 2 * MIN);
+        // 新しいほうの tick は約定させていない。
+        expect(store.state().trades).toHaveLength(0);
         resume();
       })(),
     ]);
