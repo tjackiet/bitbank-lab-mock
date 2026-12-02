@@ -1915,7 +1915,7 @@ describe("仮想時計の /_control/", () => {
     });
   });
 
-  // 決定 25: reset は状態を作り直す（`freshState()`）ので、時計は実時刻に戻る。
+  // reset は状態を作り直す（`freshState()`）ので、時計は実時刻に戻る。
   it("reset で時計は実時刻に戻り、以後の記録も実時刻から始まる", async () => {
     const { clock, fastify, store } = await setup();
     await clock({ advanceMs: MAX_CLOCK_AHEAD_MS });

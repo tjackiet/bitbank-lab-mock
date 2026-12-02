@@ -7,10 +7,9 @@ import { buildOrder, buildState, candle } from "../engine/helpers.ts";
 import { setupBuildTestServer } from "./helpers.ts";
 
 /**
- * `src/routes/` が記録する時刻を `SessionStore.now()` から読むことを固定する
- * （`docs/plan-lab-mock.md` 17.3 の PR C1）。
+ * `src/routes/` が記録する時刻を `SessionStore.now()` から読むことを固定する。
  *
- * 仮想時計（PR C2）は `store.now()` の中身だけを差し替える。ルートが `Date.now()` や
+ * 仮想時計は `store.now()` の中身だけを差し替える。ルートが `Date.now()` や
  * `new Date()` で実時刻を直に読むと、**その経路だけが黙って実時刻のまま記録される。**
  * 塞ぎたいのは「新しいルートを足した人が `new Date()` と書く」ことなので、2 方向から見る。
  *
@@ -33,8 +32,7 @@ const ROUTES_DIR = "src/routes";
  * - `nowIso()`（`src/engine/state.ts`。実時刻の ISO 文字列）
  *
  * **数えないもの:** 引数のある `new Date(x)` と `Date.parse(x)` は変換で、時刻の出どころでは
- * ない。`freshState()` は中で実時刻を読むが、reset で時計は実時刻に戻ると決めてあるので
- * （`docs/plan-lab-mock.md` 17.2 の決定 25）数えない。
+ * ない。`freshState()` は中で実時刻を読むが、reset で時計は実時刻に戻ると決めてあるので数えない。
  */
 function realClockForm(node: ts.Node): string | null {
   if (

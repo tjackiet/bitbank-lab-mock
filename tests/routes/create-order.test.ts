@@ -632,7 +632,7 @@ describe("発注停止のペア", () => {
   it("導出が空振りしていない（18 ペアが停止、残りは発注できる）", () => {
     expect(suspended).toHaveLength(18);
     expect(allowed).toHaveLength(OFFICIAL_PAIRS.length - 18);
-    // Plan A の `btc_jpy` は停止側に入らない（入ったらシナリオが丸ごと止まる）。
+    // `btc_jpy` は停止側に入らない（入ったら基本のシナリオが丸ごと止まる）。
     expect(suspended).not.toContain("btc_jpy");
   });
 
@@ -849,7 +849,7 @@ describe("同時未約定注文の上限", () => {
   });
 
   /**
-   * **`INACTIVE` は数に入らない**（`STATUS_KIND` の `"pending"`）。Plan A に `INACTIVE` へ
+   * **`INACTIVE` は数に入らない**（`STATUS_KIND` の `"pending"`）。本モックに `INACTIVE` へ
    * 到達する経路は無いので、状態を直接組んで固定する。ここを `"active"` 側に読み替えた
    * 実装はこのテストで落ちる。
    */
@@ -871,7 +871,7 @@ describe("同時未約定注文の上限", () => {
    * 「同時未約定注文の上限」節）。公式の文言が "Simultaneous orders" でペアに言及しないうえ、
    * 口座全体の方が制限が強く fail-closed 側に倒れる。
    *
-   * **Plan A の契約範囲（`btc_jpy` の指値）ではこの区別は付かない**——付かないからこそ、
+   * **`btc_jpy` の指値だけを使う範囲ではこの区別は付かない**——付かないからこそ、
    * どちらを選んだかをテストで固定しておく。
    */
   it("別のペアの未約定注文も同じ 1 本として数える", async () => {

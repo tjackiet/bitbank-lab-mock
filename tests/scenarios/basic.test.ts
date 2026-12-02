@@ -3,7 +3,7 @@ import { buildServer } from "../../src/server/http.ts";
 import { SessionStore } from "../../src/store/session.ts";
 import { buildState } from "../engine/helpers.ts";
 
-describe("plan A scenario: place then control fill", () => {
+describe("basic scenario: place then control fill", () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
     for (const fn of cleanups.splice(0)) await fn();
@@ -101,7 +101,7 @@ describe("plan A scenario: place then control fill", () => {
  * **この `60001` は実 API でも起きる**ので、発注可能量の見積もりには手数料ぶんの余白が要る。
  * 数値と留保は `docs/fidelity.md` の「拘束額」節。
  */
-describe("plan A scenario: 手数料を含めない見積もりとモックの拘束額の境界", () => {
+describe("basic scenario: 手数料を含めない見積もりとモックの拘束額の境界", () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
     for (const fn of cleanups.splice(0)) await fn();

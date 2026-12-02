@@ -122,7 +122,7 @@ describe("GET /_stream/private", () => {
   });
 
   /**
-   * 17.2 の決定 17: `REJECTED` にした注文も、状態の差から作るまま送る（特例を作らない）。
+   * `REJECTED` にした注文も、状態の差から作るまま送る（特例を作らない）。
    * **公式の stream の status の列挙（6 値）に `REJECTED` は無い**ので、公式から外れる値を
    * 送っていることをここで明示しておく（`docs/fidelity.md` の「private stream の注文ペイロード」節）。
    */

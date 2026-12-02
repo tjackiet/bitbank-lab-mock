@@ -9,8 +9,8 @@ import { freePort, spawnServer, waitForExit, waitUntilListening } from "../serve
 /**
  * `examples/scenario-basic.sh` を実際に流す。
  *
- * このスクリプトは README（「[試す](../../README.md)」の手順）と
- * `docs/plan-a-readiness.md` が**最初に流してほしい**と書いているデモで、`set -euo pipefail` と
+ * このスクリプトは README（「[試す](../../README.md)」の手順）が最初に流す例として挙げている
+ * デモで、`set -euo pipefail` と
  * `require_status()` などで自分の期待も検査している。後半は private stream の切断の口
  * （refuse → disconnect → accept）を curl だけで通す。それでも**誰も走らせていなかった**ので、
  * 応答の形が変わっても、経路の名前が変わっても、気付くのはこれを手で流した人だけだった。

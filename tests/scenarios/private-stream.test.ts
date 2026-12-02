@@ -13,11 +13,11 @@ import { connectStream, setupBuildTestServer, stubFetchCandles } from "../routes
 /**
  * 互換ルートと `/_control/` の操作が、private stream に何を流すかを端から端まで通す。
  *
- * 受入条件は `docs/plan-lab-mock.md` 3.4 の「注文を 2 本発注し、1 本を `/_control/` で約定、
+ * 受入条件は「注文を 2 本発注し、1 本を `/_control/` で約定、
  * もう 1 本を取消する」流れ。加えて、状態が変わる経路のうち**遷移関数の戻り値だけを見る
- * 発火では取りこぼすもの**（一括取消・market の tick）と、書き出しに失敗したときの流れ方
- * （`docs/plan-lab-mock.md` 16 節の決定 14）を見る。最後に、stream が切れる筋を利用側の
- * 規則（fail-closed・照合・再同期・単調性・終端の優先）の順に通す（同 18.2 の決定 35）。
+ * 発火では取りこぼすもの**（一括取消・market の tick）と、書き出しに失敗したときの流れ方を見る。
+ * 最後に、stream が切れる筋を利用側の規則（fail-closed・照合・再同期・単調性・終端の優先）の
+ * 順に通す。
  */
 
 const buy = (price: number, amount = 0.001) => ({
@@ -158,8 +158,8 @@ describe("private stream のシナリオ", () => {
   });
 
   /**
-   * market モードでは、**読み取りの要求が約定を起こし、そのイベントが流れる**
-   * （`docs/plan-lab-mock.md` 16 節の決定 13）。状態と stream を食い違わせないための選択で、
+   * market モードでは、**読み取りの要求が約定を起こし、そのイベントが流れる**。
+   * 状態と stream を食い違わせないための選択で、
    * 代償は「誰も読まない限り約定もイベントも起きない」ことである。
    */
   it("market モードでは読み取りの要求が起こした約定も流れる", async () => {
