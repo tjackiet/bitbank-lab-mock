@@ -1,7 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { PRIVATE_STREAM_PATH, STREAM_REFUSED_BODY } from "../../src/routes/private-stream.ts";
+import {
+  PRIVATE_STREAM_PATH,
+  STREAM_FORBIDDEN_BODY,
+  STREAM_REFUSED_BODY,
+} from "../../src/routes/private-stream.ts";
 import type { PrivateStreamMessage } from "../../src/stream/events.ts";
 import type { HeldMessage } from "../../src/stream/hub.ts";
 import {
@@ -560,3 +564,92 @@ async function connectOverTcp(fastify: FastifyInstance): Promise<WebSocket> {
   });
   return ws;
 }
+
+/**
+ * ブラウザは WebSocket の接続に必ず `Origin` を付け、同一オリジンの制限を掛けない。同じ PC の
+ * ブラウザで開いた外部のページから通知を読めないよう、`Origin` で断る
+ * （`docs/fidelity.md` の「private stream」節）。`injectWS()` は応答の本文を読めないので、
+ * 実際に listen したサーバへ繋ぐ。
+ */
+describe("GET /_stream/private と Origin", () => {
+  const build = setupBuildTestServer();
+
+  /** `Origin` を付けて繋ぎ、繋がれば 101、断られれば応答のステータスと本文を返す。 */
+  async function connectWithOrigin(fastify: FastifyInstance, origin: string) {
+    if (!fastify.server.listening) await fastify.listen({ port: 0, host: "127.0.0.1" });
+    const address = fastify.server.address();
+    if (address === null || typeof address === "string") throw new Error("listen していない");
+    const ws = new WebSocket(`ws://127.0.0.1:${address.port}${PRIVATE_STREAM_PATH}`, { origin });
+    const rec = streamRecorder(ws);
+    const result = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      ws.once("open", () => resolve({ status: 101, body: "" }));
+      ws.once("unexpected-response", (_req, res) => {
+        let body = "";
+        res.on("data", (chunk) => {
+          body += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      ws.once("error", reject);
+    });
+    return { ws, rec, ...result };
+  }
+
+  it.each(["http://attacker.invalid", "null", "http://localhost.attacker.invalid"])(
+    "外部のページ（Origin: %s）からの接続は 403 で、通知を送らない",
+    async (origin) => {
+      const { fastify } = await build(buildState(), {}, { fillMode: "manual" });
+      const { ws, status, body } = await connectWithOrigin(fastify, origin);
+      try {
+        expect(status).toBe(403);
+        expect(JSON.parse(body)).toEqual(STREAM_FORBIDDEN_BODY);
+        expect(fastify.privateStream.clientCount()).toBe(0);
+        // 断った後に状態が変わっても、送る相手がいない。
+        const res = await fastify.inject({
+          method: "POST",
+          url: "/v1/user/spot/order",
+          payload: LIMIT_BUY,
+        });
+        expect(res.json()).toMatchObject({ success: 1 });
+        expect(fastify.privateStream.clientCount()).toBe(0);
+      } finally {
+        ws.terminate();
+      }
+    },
+  );
+
+  it.each(["http://localhost:3000", "http://127.0.0.1:5173", "http://[::1]:8080"])(
+    "手元のページ（Origin: %s）からの接続は通し、通知を送る",
+    async (origin) => {
+      const { fastify } = await build(buildState(), {}, { fillMode: "manual" });
+      const { ws, rec, status } = await connectWithOrigin(fastify, origin);
+      try {
+        expect(status).toBe(101);
+        await fastify.inject({ method: "POST", url: "/v1/user/spot/order", payload: LIMIT_BUY });
+        await rec.flush();
+        expect(rec.methods()).toEqual(["spot_order_new", "asset_update"]);
+      } finally {
+        ws.terminate();
+      }
+    },
+  );
+
+  it("接続を受け付けない間も、外部のページには 403 を先に返す", async () => {
+    const { fastify } = await build(buildState(), {}, { fillMode: "manual", controlEnabled: true });
+    await fastify.inject({ method: "POST", url: "/_control/stream/refuse" });
+    const { ws, status } = await connectWithOrigin(fastify, "http://attacker.invalid");
+    ws.terminate();
+    expect(status).toBe(403);
+  });
+
+  it("upgrade でない GET も、外部のページには 403 を返す", async () => {
+    const { fastify } = await build(buildState(), {}, { fillMode: "manual" });
+    const res = await fastify.inject({
+      method: "GET",
+      url: PRIVATE_STREAM_PATH,
+      headers: { origin: "http://attacker.invalid" },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual(STREAM_FORBIDDEN_BODY);
+  });
+});
