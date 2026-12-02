@@ -124,7 +124,7 @@ MCP_LAB_DIR=<bitbank-lab-mcp の checkout> node examples/scenario-mcp-lab.mjs
 
 ## どのリビジョンを渡すか
 
-`package.json` の `version` は `0.1.0` のまま更新していません（理由と扱いは [`plan-a-readiness.md`](plan-a-readiness.md) の「7. 版と改訂の所在」）。`v0.1.0` タグの後も挙動は変わっています。
+`package.json` の `version` は `0.1.0` のまま更新していません。`v0.1.0` タグの後も挙動は変わっています。
 
 - 渡すのは commit SHA です。タグでもブランチ名でもありません（`v0.1.0` の挙動は最新と違い、`main` は進むので、同じ名前が後から別の挙動を指します）
 - SHA は、渡すチェックアウトで `git rev-parse HEAD` を実行して取ります。最新の `main` を渡すなら、先に `git fetch origin main` してから `git rev-parse origin/main` を使います（remote-tracking ref は fetch するまで古いままなので、そうしないと渡した SHA と手元の内容がずれます）
