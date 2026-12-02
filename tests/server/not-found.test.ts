@@ -101,3 +101,44 @@ describe("未登録パスの応答", () => {
     }
   });
 });
+
+/**
+ * `content-type` による本文の扱い。Fastify の既定の挙動で、ハンドラより前に決まる
+ * （`docs/fidelity.md` の「共通形式でない応答」節）。
+ */
+describe("本文の content-type", () => {
+  it("application/json でも text/plain でもない本文は、共通形式でない 415", async () => {
+    const { fastify, close } = await build(false);
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/v1/user/spot/order",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        payload: "pair=btc_jpy&amount=1",
+      });
+      expect(res.statusCode).toBe(415);
+      expect(res.json()).toMatchObject({
+        statusCode: 415,
+        code: "FST_ERR_CTP_INVALID_MEDIA_TYPE",
+      });
+    } finally {
+      await close();
+    }
+  });
+
+  it("text/plain の本文は文字列として受け取り、互換ルートは 200 と 20003 を返す", async () => {
+    const { fastify, close } = await build(false);
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/v1/user/spot/order",
+        headers: { "content-type": "text/plain" },
+        payload: '{"pair":"btc_jpy"}',
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ success: 0, data: { code: 20003 } });
+    } finally {
+      await close();
+    }
+  });
+});

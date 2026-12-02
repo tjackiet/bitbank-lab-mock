@@ -559,6 +559,18 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
     expect(await post({ ...base, price: undefined })).toBe(30012);
   });
 
+  // フィールドの順（pair → amount → …）が効くのは同じ段階の中だけで、段階をまたぐと
+  // 前の段階のコードが先に返る（`docs/fidelity.md` の「エラーコード」節の段階の一覧）。
+  // 段階は 欠落 → 型や範囲の不正 → 存在しないペア → 桁あふれ の順。
+  it("段階が違えば、フィールドの順より段階の順が先に効く", async () => {
+    // pair は文字列でない（型の不正）が、amount の欠落のほうが前の段階。
+    expect(await post({ ...base, pair: true, amount: undefined })).toBe(30001);
+    // pair は一覧に無い（存在しないペア）が、amount の型の不正のほうが前の段階。
+    expect(await post({ ...base, pair: "xxx_yyy", amount: false })).toBe(40001);
+    // amount は桁あふれだが、side が選択肢に無い（範囲の不正）ほうが前の段階。
+    expect(await post({ ...base, amount: "0.00001", side: "wrong" })).toBe(40021);
+  });
+
   // 本文そのものが object でないときは、どのフィールドの問題かを言えない。
   // **`20003` 据え置き**（`docs/fidelity.md` の「エラーコード」節）。
   it("本文が object でなければ 20003 に落ちる", async () => {

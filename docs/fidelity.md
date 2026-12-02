@@ -386,7 +386,17 @@ API ドキュメントのペア一覧（62 ペア）に無いペアには、照�
 - 桁あふれの条件は「数量・価格の精度」節に書いてある
 - 絞り込みパラメータの不正値は、パラメータごとのコード（`40006` / `40007` / `40008` / `40009` / `40022`）を返す（「絞り込みパラメータの不正値」節）
 - 照会の経路と `POST order` は、存在しないペアに `40017` を返す
-- 複数のフィールドが同時に不正または欠落のときは、`pair`、`amount`、`side`、`type`、`price` の順で最初に当たったもののコードを返す。この順は rest-api.md のパラメータ表の並びで、実 API の優先順かどうかは確認できていない
+- `POST order` で複数の問題が同時にあるときは、次の段階の順に調べ、最初に当たった段階のコードを返す
+  1. 本文が object でない（`20003`）
+  2. 必須のフィールドが無い
+  3. 値の型や範囲が不正（数値として読めない、`amount` が 0 以下、`side` / `type` が選択肢に無い）
+  4. 存在しないペア（`40017`）
+  5. 発注停止のペア（`70017`）
+  6. 桁あふれ
+  7. 未約定の注文の上限（`60011`）
+  8. `price` が 0 以下、残高不足
+- 同じ段階の中では、`pair`、`amount`、`side`、`type`、`price` の順で最初に当たったフィールドのコードを返す。段階が違えば、この順にはならない。たとえば `amount` が無く `pair` が文字列でないリクエストには、`pair` の `40017` ではなく、欠落の `30001` を返す
+- フィールドの順は rest-api.md のパラメータ表の並びである。段階の順も含めて、実 API の優先順かどうかは確認できていない
 - `cancel_order` / `cancel_orders` で id と `pair` が同時に不正なときは、id のコードを返す
 
 リクエストそのものを受け付けないコードが 3 つある。`cancel_orders` の件数超過は `40015`（「一括取消の件数上限」節）、未約定の注文が 30 本ある口座からの新規発注は `60011`（「同時未約定注文の上限」節）、発注停止のペアへの新規発注は `70017`（「ペア」節）である。
@@ -662,6 +672,7 @@ ACCESS-NONCE 方式は、前回受け付けた nonce より大きい値を求め
 
 - `content-type: application/json` なのに JSON として読めない本文（`__proto__` キーを含む本文も同じ）: HTTP 400 と `{"statusCode":400,"code":"FST_ERR_CTP_INVALID_JSON_BODY",…}`
 - 本文が上限（Fastify の既定の 1 MiB）を超える POST: HTTP 413 と `{"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE",…}`
+- `content-type` が `application/json` でも `text/plain` でもない本文（`application/x-www-form-urlencoded` など）: HTTP 415 と `{"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE",…}`。`text/plain` の本文は文字列として受け取るので、互換ルートは「本文が object でない」の `20003` を共通形式で返す
 - `/_control/` 配下の未登録パス: HTTP 404 と `{"message":"Route … not found","error":"Not Found","statusCode":404}`
 - ハンドラ内の想定外の例外: HTTP 500 と `{"statusCode":500,…}`。例外のメッセージが出る。互換ルートでこれが起きる経路は見つかっていない
 - `/_control/faults` で注入した障害: 429 は共通形式のまま HTTP 429、5xx は JSON でない文字列（「REST の障害注入」節）
@@ -892,7 +903,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 `POST /_control/tick`
 
-- `pair` は互換ルートと同じ検査を行い、通らなければ 400 `INVALID_PAIR`
+- `pair` はペア名の形だけを検査し（「ペア名の形」節）、通らなければ 400 `INVALID_PAIR`。互換ルートと違い、ペア一覧との照合はしない（「ペア一覧との照合」節）
 - `candle` も `price` も無いときは 400 `INVALID_CANDLE`
 - 足は `0 < low <= open <= high` かつ `low <= close <= high` の有限の数値でなければ 400 `INVALID_CANDLE`
 - 足の `timestamp` は `-8.64e15 <= timestamp <= 8.64e15 − 9 時間` の範囲でなければ 400 `INVALID_CANDLE`。JavaScript の `Date` が表せる範囲で、上側だけ 9 時間の余裕を取っている
@@ -1168,7 +1179,7 @@ private stream は PubNub ではなく WebSocket で配信する。接続先は 
 - `GET /v1/user/subscribe` は API ドキュメントと同じ形 `{ "success": 1, "data": { "pubnub_channel", "pubnub_token" } }` を返す。値はダミーの固定文字列で、WebSocket の接続では使わない
 - 送るメソッドは `spot_order_new`、`spot_order`、`spot_trade`、`asset_update` の 4 つである。`spot_order_invalidation` は送らない（「private stream の `spot_order_invalidation`」節）
 - 接続した時点の状態は送らない。届くのは接続の後に起きた変化だけである。例外は保留したメッセージで、保留の後に接続した相手にも、接続前の変化が届く（「private stream の保留・再送」節）
-- クライアントが送ったフレームは読まずに捨てる。1024 バイトを超えるフレームが来たら close code `1009` で閉じる
+- クライアントが送ったメッセージは読まずに捨てる。1024 バイトを超えるメッセージが来たら close code `1009` で閉じる。複数のフレームに分けて送られたメッセージは、合計の大きさで判定する
 - WebSocket の upgrade でない `GET /_stream/private` には、HTTP 426 と `{"error":"UPGRADE_REQUIRED"}` を返す
 - 新しい接続を受け付けない間（`POST /_control/stream/refuse` の後）は、upgrade かどうかに関わらず HTTP 503 と `{"error":"STREAM_REFUSED"}` を返す。426 より先に判定する（「private stream の切断」節）
 
@@ -1177,7 +1188,7 @@ private stream は PubNub ではなく WebSocket で配信する。接続先は 
 | close code | いつ | 状態 |
 | --- | --- | --- |
 | `1001`（Going Away） | `POST /_control/stream/disconnect`（reason は `disconnected by /_control/stream/disconnect`）。「private stream の切断」節 | 変わらない。保留も、ためたメッセージも残る |
-| `1009`（Message Too Big） | クライアントから 1024 バイトを超えるフレームが来たとき | 変わらない |
+| `1009`（Message Too Big） | クライアントから 1024 バイトを超えるメッセージが来たとき（分割されたフレームは合計で数える） | 変わらない |
 | `1011`（Internal Error） | その接続への送信に失敗したとき（reason は `send failed`）。ほかの接続へは送り続ける | 変わらない |
 | `1012`（Service Restart） | `POST /_control/reset`（reason は `state reset by /_control/reset`）。「private stream と状態の初期化」節 | 初期化される。注文 ID は 1 から振り直し、保留も解ける |
 

@@ -2049,3 +2049,69 @@ describe("/_control/faults", () => {
     expect(res.statusCode).toBe(404);
   });
 });
+
+// `/_control/tick` の pair はペア名の形だけを見る。互換ルートと違ってペア一覧とは照合しない
+// （`docs/fidelity.md` の「control の fill / tick 検証」節と「ペア一覧との照合」節）。
+describe("POST /_control/tick のペアの検査", () => {
+  it("一覧に無いペアでも、形が合っていれば受け付けて時計を進める", async () => {
+    const { fastify, store } = await buildControl();
+    try {
+      const before = store.state().lastTickAt;
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/tick",
+        payload: { pair: "xxx_yyy", price: 100 },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ filled: [] });
+      expect(store.state().lastTickAt).not.toBe(before);
+    } finally {
+      await fastify.close();
+    }
+  });
+
+  it("形が合わないペアは 400 INVALID_PAIR", async () => {
+    const { fastify, store } = await buildControl();
+    try {
+      const before = store.state();
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/tick",
+        payload: { pair: "btc/jpy", price: 100 },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({ error: "INVALID_PAIR" });
+      expect(store.state()).toEqual(before);
+    } finally {
+      await fastify.close();
+    }
+  });
+});
+
+// 記録より前へ戻せないのは仮想時計だけで、実時刻モードには下限が無い
+// （`docs/fidelity.md` の「control の時計」節と「仮想時計」節）。
+describe("POST /_control/clock の巻き戻し（実時刻モード）", () => {
+  it("注文の時刻より前へも戻せる", async () => {
+    const { fastify, store } = await buildControl(
+      buildState({
+        orders: [buildOrder({ orderedAt: "2026-01-01T00:00:00.000Z" })],
+        lastTickAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/clock",
+        payload: { lastTickAt: "2025-01-01T00:00:00.000Z" },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({
+        lastTickAt: "2025-01-01T00:00:00.000Z",
+        previousLastTickAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(store.state().lastTickAt).toBe("2025-01-01T00:00:00.000Z");
+    } finally {
+      await fastify.close();
+    }
+  });
+});
