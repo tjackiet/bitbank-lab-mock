@@ -11,7 +11,7 @@ npm ci
 BITBANK_MOCK_CONTROL=1 npm run dev
 ```
 
-既定は `http://127.0.0.1:14000` です（control 有効時。無効時は `0.0.0.0:14000`）。ポートは `BITBANK_MOCK_PORT` か、`serve` に続けた `--port` で指定します（`npm run dev -- serve --port 14001`）。`--port` だけを渡すと `unknown command: --port` で起動しません。引数の 1 つ目をサブコマンドとして読むためです。ポートは 1 から 65535 の 10 進の整数で、読めない値を指定すると起動しません（`14000` に置き換えて起動することはありません）。両方を指定したときは `--port` を使います。
+既定は `http://127.0.0.1:14000` です（control 有効時。無効時は `0.0.0.0:14000`）。ポートは `BITBANK_MOCK_PORT` か、`serve` に続けた `--port` で指定します（`npm run dev -- serve --port 14001`）。`--port` だけを渡すと `unknown command: --port` で起動しません。引数の 1 つ目をサブコマンドとして読むためです。ポートは 1 から 65535 の 10 進の整数で、読めない値を指定すると起動しません（`14000` に置き換えて起動することはありません）。`serve` の後ろで読む引数は `--port <番号>` だけで、`--port=14001` の形やほかの引数を渡すと `unknown argument` で起動しません。両方を指定したときは `--port` を使います。
 
 ## 再現シナリオ
 
@@ -73,8 +73,9 @@ curl -s "localhost:14000$P" -H "ACCESS-KEY: dummy" -H "ACCESS-REQUEST-TIME: $T" 
 - JSON が壊れている
 - スキーマに合わない
 - [`fidelity.md`](fidelity.md) の「状態の不変量（PaperState v3）」のうち、単一の状態から判定できるもの（不変量 1〜3・5・6）を破っている
+- 不変量の前提を破っている（注文 ID か trade ID が重複している、次に振る番号が既存の ID 以下、発注量が正でない）
 
-エラーには、破れた不変量の番号と、その対象を特定する識別子が出ます（不変量 1〜3・5 は注文 ID、注文の無い trade は trade ID、不変量 6 は資産キー）。
+エラーには、破れた不変量の番号と、その対象を特定する識別子が出ます（不変量 1〜3・5 は注文 ID、注文の無い trade は trade ID、不変量 6 は資産キー）。前提を破っているときは `paper state violates invariant preconditions: …` と出て、番号の代わりに前提の名前（`order-id` / `trade-id` / `order-seq` / `trade-seq` / `start-amount`）が付きます。
 
 ```
 Error: paper state violates invariants: 6 violation(s): 1: order 1 executedAmount=0.005 startAmount=0.001; 2: order 1 status=UNFILLED executedAmount=0.005; 5: order 1 trades=0 executedAmount=0.005; 5: order 1 tradeNotional=0 executedNotional=25000; 6: balance[jpy]=-500000 is negative; 6: locked[jpy]=-20024 exceeds balance=-500000
@@ -97,13 +98,13 @@ v1 / v2 の状態ファイルを v3 へ移行した結果が不変量を破っ�
 
 同じ状態ファイルを 2 つのプロセスから使うことはできません。起動時に `<状態ファイル>.lock` を取得し、動いているプロセスがすでに持っていれば起動しません。並列にシナリオを実行するときは `BITBANK_MOCK_STATE_PATH` をシナリオごとに分けてください。
 
-`SIGKILL` などでロックが残った場合は、次の起動時に、ロックを持つプロセスが動いているかを調べて取り直すので、手で消す必要はありません。ロックは二重起動を防ぐためのもので、競合を完全には防げません（2 つのプロセスが、残ったロックを同時に取りに行く余地があります）。詳しくは [`fidelity.md`](fidelity.md) の「同一状態ファイルの多重起動」節を見てください。
+`SIGKILL` などでロックが残った場合は、次の起動時に、ロックに書かれた pid のプロセスが動いているかを調べ、動いていなければ取り直します。このときは手で消す必要はありません。その pid を別のプロセスが使っているとき（コンテナの再起動などで、起動するプロセス自身が同じ pid になったときを含む）と、pid を読み取れないときは起動しません。前のサーバが動いていないことを確かめてから、`<状態ファイル>.lock` を消してください。ロックは二重起動を防ぐためのもので、競合を完全には防げません（2 つのプロセスが、残ったロックを同時に取りに行く余地があります）。詳しくは [`fidelity.md`](fidelity.md) の「同一状態ファイルの多重起動」節を見てください。
 
 ## MCP からモックまでを通す確認
 
-MCP サーバ [`tjackiet/bitbank-lab-mcp`](https://github.com/tjackiet/bitbank-lab-mcp) には、private API の接続先をこのモックへ向ける検証用の起動スクリプト（`lab/start.ts`）があります。[`examples/scenario-mcp-lab.mjs`](../examples/scenario-mcp-lab.mjs) は、そのスクリプトで MCP を起動して MCP のツールを呼び、MCP からモックまでの経路が通ることを確かめます。確かめるのは、確認を経た発注と取消、確認を拒否すると発注されないこと、部分約定、仮想時計の時刻、応答不明（`no_response`）、429 からの再試行、private stream の 12 項目です。
+MCP サーバ [`tjackiet/bitbank-lab-mcp`](https://github.com/tjackiet/bitbank-lab-mcp) には、private API の接続先をこのモックへ向ける検証用の起動スクリプト（`lab/start.ts`）があります。[`examples/scenario-mcp-lab.mjs`](../examples/scenario-mcp-lab.mjs) は、そのスクリプトで MCP を起動して MCP のツールを呼び、MCP からモックまでの経路が通ることを確かめます。確かめるのは、確認を経た発注と取消、確認を拒否すると発注されないこと、部分約定、仮想時計の時刻、応答不明（`no_response`）、429 からの再試行、private stream です。
 
-前提は 2 つです。欠けていれば、確認を始める前に理由を表示して止まります（終了コード 2）。
+前提は次のとおりです。欠けていれば、確認を始める前に理由を表示して止まります（終了コード 2）。
 
 - MCP の checkout を `66d9a69` 以降にして `npm ci` しておく。Node.js 22 以上が必要です（MCP も 22 以上を求め、スクリプトはグローバルの `WebSocket` を使います）
 - モックを `BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual` で起動しておく
@@ -114,7 +115,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev
 MCP_LAB_DIR=<bitbank-lab-mcp の checkout> node examples/scenario-mcp-lab.mjs
 ```
 
-全部通れば `12/12 OK` と出て終了コード 0、NG があれば 1 です。`scenario-basic.sh` と同じく、**先頭で `POST /_control/reset` を呼んで状態を初期化します。**
+全部通れば、確認の数を `N` として `N/N OK` と出て終了コード 0、NG があれば 1 です。`scenario-basic.sh` と同じく、**先頭で `POST /_control/reset` を呼んで状態を初期化します。**
 
 - MCP の確認（elicitation）には、このスクリプトが人の代わりに自動で応答します。MCP は発注と取消の前に確認への応答を必須にしていて、応答するのはクライアント側の役目だからです。確認の扱いは MCP の [`lab/README.md`](https://github.com/tjackiet/bitbank-lab-mcp/blob/main/lab/README.md) に従います
 - MCP に渡すキーとシークレットは `MCP_LAB_API_KEY` / `MCP_LAB_API_SECRET` で、既定はダミーの `lab-key` / `lab-secret` です。シェルの `BITBANK_API_KEY` / `BITBANK_API_SECRET` は読みません。本番に MCP を繋いでいると本番の鍵が入っていることがあるので、MCP には常にこの 2 つで上書きして渡します

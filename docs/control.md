@@ -12,7 +12,7 @@
 | `POST` | `/_control/orders/:order_id/reject` | 指定注文を `REJECTED` にする（`UNFILLED` / `INACTIVE` のときだけ。部分約定済みは 409）。ロックが外れ、private stream には `REJECTED` の `spot_order` が流れる |
 | `POST` | `/_control/tick` | `{ pair, price }` または `{ pair, candle }` で人工の足を 1 本適用 |
 | `POST` | `/_control/clock` | 時計（`lastTickAt`）を動かす。本文省略で現在時刻（仮想時計では 400）、`{ lastTickAt }` に ISO 文字列かエポックミリ秒、`{ advanceMs }` に現在の時計から進めるミリ秒（1 回で 24 時間まで）。注文・約定・残高は残る（`updatedAt` は書き込み時刻として動きます） |
-| `POST` | `/_control/reset` | 状態を初期化（private stream の接続は close code `1012` で閉じ、保留中なら溜めたものを捨てて保留を解き、接続を受け付けない状態も戻す） |
+| `POST` | `/_control/reset` | 状態を初期化。本文は省略するか `{ initialJpy?, balances? }`（`balances` は資産名から数量への対応）。値は 0 以上 `1e15` 以下の数値で、合わない本文には 400 `INVALID_BALANCES`（private stream の接続は close code `1012` で閉じ、保留中なら溜めたものを捨てて保留を解き、接続を受け付けない状態も戻す） |
 | `GET` | `/_control/state` | `PaperState` に、状態ファイルへの書き出しの状況（`persist`）と足の取得の状況（`candles`）を添えて返す（仮想時計のときは `clock: { mode: "virtual" }` も） |
 | `POST` | `/_control/stream/hold` | private stream の保留を始める。以後の変化のメッセージは送らずに溜める（接続が 0 本でも溜める） |
 | `GET` | `/_control/stream/held` | 保留の状況と、溜めたメッセージを溜めた順に番号（`seq`、1 から）付きで返す。新しい接続を受け付けているか（`accepting`）も返す |
@@ -31,7 +31,7 @@
 
 手元からのリクエストとは、接続元がループバックで、`Host` ヘッダが `localhost` / `127.0.0.1` / `[::1]` のどれかで、`Origin` ヘッダが無いかループバックのページ（`http://localhost:3000` など）のものです。`curl` や各言語の HTTP クライアントで `http://127.0.0.1:14000` に接続する使い方は、これに当たります。`Host` と `Origin` を見るのは、同じ PC のブラウザで開いた外部の Web ページからの操作を通さないためです。`127.0.0.1` に別のホスト名を割り当てて接続するときは、トークンを付けてください。
 
-接続元の判定には TCP の接続元アドレスだけを使い、`X-Forwarded-For` は見ません（Fastify の `trustProxy` の設定には左右されません。ただし判定を `request.ip` に変えると、`trustProxy` を有効にしたときにヘッダの詐称で回避できるようになります）。`X-Control-Token` はヘッダ行がちょうど 1 本のときだけ受け付けます。
+接続元の判定には TCP の接続元アドレスだけを使い、`X-Forwarded-For` は見ません。`X-Control-Token` はヘッダ行がちょうど 1 本のときだけ受け付けます。
 
 状態ファイルへの書き出しに失敗した後は、状態を変える操作（`fill` / `reject` / `tick` / `clock` / `reset`）が 503 `PERSIST_DEGRADED` になります。これは既定の `BITBANK_MOCK_PERSIST_FAILURE=degrade` の挙動で、`ignore` では 503 にしません（`GET /_control/state` と、状態ファイルに書かない `stream/hold` / `stream/held` / `stream/release` / `stream/disconnect` / `stream/refuse` / `stream/accept` / `faults` は通ります。[`operations.md`](operations.md) の「書き出しに失敗したとき」節）。
 

@@ -19,7 +19,7 @@
 // - BITBANK_MOCK_URL: 叩き先（既定 http://127.0.0.1:14000）。ループバックだけを受け付ける
 // - MCP_LAB_API_KEY / MCP_LAB_API_SECRET: MCP に渡すキーとシークレット（既定 lab-key / lab-secret）。
 //   モックに認証ヘッダを検証させるときは、モックの BITBANK_MOCK_API_KEY / BITBANK_MOCK_API_SECRET と同じ値にする。
-//   **シェルの BITBANK_API_KEY / BITBANK_API_SECRET は読まない。** 本番に MCP を繋いでいると本物の鍵が
+//   **シェルの BITBANK_API_KEY / BITBANK_API_SECRET は読まない。** 本番に MCP を繋いでいると本番の鍵が
 //   入っていることがあるので、MCP には常にこの 2 つで上書きして渡す。
 //
 // 終了コード: 全部 OK なら 0。NG があれば 1（1 や途中で止まったときも 1）。
@@ -156,7 +156,7 @@ ws.onerror = null;
 
 // ---- MCP を起こし、elicitation を宣言して繋ぐ ----
 
-// 本物の鍵を渡さないよう、キーとシークレットは必ずこのスクリプトの値で上書きする。MCP の checkout に
+// 本番の鍵を渡さないよう、キーとシークレットは必ずこのスクリプトの値で上書きする。MCP の checkout に
 // .env があっても、MCP の dotenv は既にある環境変数を上書きしないので、ここで渡した値が勝つ。
 const mcp = spawn(TSX, [START, `--private-api-origin=${BASE}`], {
   cwd: MCP_DIR,

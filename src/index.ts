@@ -49,11 +49,33 @@ function parsePort(argv: string[]): number | { error: string } {
   return DEFAULT_PORT;
 }
 
+/**
+ * `serve` の後ろにある、読めない引数を返す。読むのは `--port <値>` の 1 組だけである。
+ *
+ * `--port=14001` のような形や、2 つ目の `--port` は `parsePort()` が拾わない。黙って捨てると
+ * 既定の `14000` で起動して、指定したつもりのポートとは別のポートで動く。読めないポートの値と
+ * 同じく、起動しないで知らせる。
+ */
+function unknownArgs(argv: string[]): string[] {
+  const rest = argv.slice(1);
+  const i = rest.indexOf("--port");
+  if (i >= 0) rest.splice(i, 2);
+  return rest;
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0] ?? "serve";
   if (cmd !== "serve") {
     console.error(`unknown command: ${cmd}`);
+    process.exit(1);
+  }
+  const unknown = unknownArgs(argv);
+  if (unknown.length > 0) {
+    console.error(
+      `unknown argument: ${unknown.map((a) => JSON.stringify(a)).join(" ")}` +
+        "（ポートは `serve --port <番号>` の形で指定してください）",
+    );
     process.exit(1);
   }
   const port = parsePort(argv);

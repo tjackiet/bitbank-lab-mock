@@ -178,6 +178,39 @@ describe("src/index.ts: 起動引数", () => {
     },
     40_000,
   );
+
+  /**
+   * `serve` の後ろで読むのは `--port <値>` だけ。読めない引数を黙って捨てると、`--port=14001` が
+   * 既定の 14000 で起動する（指定したつもりのポートとは別のポートで動く）。
+   */
+  it.each([
+    ["--port=値 の形", ["serve", "--port=14001"], '"--port=14001"'],
+    ["知らない引数", ["serve", "--verbose"], '"--verbose"'],
+    ["2 つ目の --port", ["serve", "--port", "14001", "--port", "14002"], '"--port" "14002"'],
+  ])(
+    "%s は、状態ファイルに触れる前に終了コード 1 で起動をやめる",
+    async (_label, args, message) => {
+      dir = await mkdtemp(join(tmpdir(), "bitbank-mock-argv-"));
+      const statePath = join(dir, "state.json");
+
+      child = spawnServer({ BITBANK_MOCK_STATE_PATH: statePath }, args);
+      const stderr = collectStderr(child);
+      const outcome = await Promise.race([
+        waitForExit(child).then(() => "exited" as const),
+        waitUntilListening(child).then(
+          () => "listening" as const,
+          () => "exited" as const,
+        ),
+      ]);
+
+      expect(outcome).toBe("exited");
+      expect(child.exitCode).toBe(1);
+      expect(stderr()).toContain(`unknown argument: ${message}`);
+      expect(existsSync(stateLockPath(statePath))).toBe(false);
+      expect(existsSync(statePath)).toBe(false);
+    },
+    40_000,
+  );
 });
 
 /**
