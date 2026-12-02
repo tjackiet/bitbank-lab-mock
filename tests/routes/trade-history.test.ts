@@ -91,7 +91,7 @@ describe("GET /v1/user/spot/trade_history", () => {
 
   // `order_id` は文字列として比べるだけで、数字として読めるかは見ない
   // （`docs/fidelity.md` の「trade_history の絞り込み」節）。
-  it("数字として読めない order_id はエラーにせず、空の trades を返す", async () => {
+  it("数字として読めない order_id も、一致する約定が無ければエラーにせず空の trades を返す", async () => {
     const state = buildState({
       trades: [buildTrade({ tradeId: "1", orderId: "10", executedAt: "2026-01-01T00:01:00.000Z" })],
     });
@@ -101,6 +101,23 @@ describe("GET /v1/user/spot/trade_history", () => {
       url: "/v1/user/spot/trade_history?order_id=abc",
     });
     expect(res.json()).toEqual({ success: 1, data: { trades: [] } });
+  });
+
+  // 状態ファイルに入っていた数字でない id の注文なら、その約定が返る。
+  it("数字として読めない order_id でも、一致する約定があれば返す", async () => {
+    const state = buildState({
+      trades: [
+        buildTrade({ tradeId: "1", orderId: "abc", executedAt: "2026-01-01T00:01:00.000Z" }),
+        buildTrade({ tradeId: "2", orderId: "10", executedAt: "2026-01-01T00:02:00.000Z" }),
+      ],
+    });
+    const { fastify } = await build(state);
+    const res = await fastify.inject({
+      method: "GET",
+      url: "/v1/user/spot/trade_history?order_id=abc",
+    });
+    const body = res.json() as { data: { trades: { trade_id: number; order_id: unknown }[] } };
+    expect(body.data.trades.map((t) => [t.trade_id, t.order_id])).toEqual([[1, "abc"]]);
   });
 
   it.each(["order_id=", "order_id=10&order_id=11"])("%s は 20003 を返す", async (query) => {

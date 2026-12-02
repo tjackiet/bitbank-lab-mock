@@ -205,7 +205,8 @@ describe("src/index.ts: 起動引数", () => {
 
       expect(outcome).toBe("exited");
       expect(child.exitCode).toBe(1);
-      expect(stderr()).toContain(`unknown argument: ${message}`);
+      // `exit` の時点では、stderr の読み取りが終わっていないことがある。届くまで待つ。
+      await expect.poll(() => stderr()).toContain(`unknown argument: ${message}`);
       expect(existsSync(stateLockPath(statePath))).toBe(false);
       expect(existsSync(statePath)).toBe(false);
     },
