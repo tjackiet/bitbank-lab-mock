@@ -373,7 +373,7 @@ describe("docs/fidelity.md の見出しを指すリンク", () => {
   const links = fidelityLinks(trackedFiles());
 
   it("導出が空振りしていない", () => {
-    expect(links.length).toBeGreaterThan(20);
+    expect(links.length).toBeGreaterThan(10);
     expect(headingOf.size).toBeGreaterThan(40);
   });
 

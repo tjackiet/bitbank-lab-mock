@@ -13,7 +13,7 @@ import { connectStream, setupBuildTestServer, stubFetchCandles } from "../routes
 /**
  * 互換ルートと `/_control/` の操作が、private stream に何を流すかを端から端まで通す。
  *
- * 受入条件は「注文を 2 本発注し、1 本を `/_control/` で約定、
+ * 見るのは「注文を 2 本発注し、1 本を `/_control/` で約定、
  * もう 1 本を取消する」流れ。加えて、状態が変わる経路のうち**遷移関数の戻り値だけを見る
  * 発火では取りこぼすもの**（一括取消・market の tick）と、書き出しに失敗したときの流れ方を見る。
  * 最後に、stream が切れる筋を利用側の規則（fail-closed・照合・再同期・単調性・終端の優先）の
@@ -35,7 +35,7 @@ const param = (m: PrivateStreamMessage | undefined) =>
 describe("private stream のシナリオ", () => {
   const build = setupBuildTestServer();
 
-  it("2 本発注し、1 本を control で約定、もう 1 本を取消す（受入条件）", async () => {
+  it("2 本発注し、1 本を control で約定、もう 1 本を取消す", async () => {
     const { fastify } = await build(buildState(), {}, { fillMode: "manual", controlEnabled: true });
     const stream = await connectStream(fastify);
 
