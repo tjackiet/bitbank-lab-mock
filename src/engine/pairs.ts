@@ -35,7 +35,7 @@ export type PairSpec = {
    * ために約定履歴を取れるようにするためである。
    *
    * **本モックはこのフラグで新規発注を断る**（`isOrderSuspendedPair()` → `POST
-   * /v1/user/spot/order` が `70017`。**v0.1.0 からの改訂**。改訂前は成功させていた）。
+   * /v1/user/spot/order` が `70017`）。
    * **断るのは新規発注だけで、照会と既存注文の取消は今までどおり通す。** 公式は
    * `stop_order`（"order suspended flag"）と `stop_order_and_cancel`（"order **and cancel**
    * suspended flag"）を書き分けているので（`rest-api.md:1696-1697`）、この列が立っている

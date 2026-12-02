@@ -83,7 +83,7 @@ function registerDegradedGuard(fastify: FastifyInstance, store: SessionStore): v
   });
 
   // 断るべき要求か。経路が決まっていない要求（未登録のパス）は触らない。触ると
-  // 劣化中だけ 404 が別の応答に化ける（対応表の「封筒に包まれない応答」の (b)）。
+  // 劣化中だけ 404 が別の応答に化ける（対応表の「共通形式でない応答」の (b)）。
   // 断るなら**その経路の url**を返す。真偽値だけを返して呼び出し側が url を引き直すと、
   // 同じ `routeOptions.url` を 2 度読むうえ、そちらでは型が `string | undefined` のままで
   // 非 null アサーションが要る。判定と url を 1 つの返り値にすれば両方消える。
@@ -128,7 +128,7 @@ function registerDegradedGuard(fastify: FastifyInstance, store: SessionStore): v
  * モックが返すのは `20003` の側（「キーが無い」状態に当たる）。**認証ヘッダの検証を有効にしても
  * ここは変えない**——検証の対象は登録した互換ルートだけで（`docs/plan-lab-mock.md` 19.2 の決定 41）、
  * 未登録のパスにはヘッダを見ずに `20003` を返す。`20001` との出し分けはしない
- * （`docs/fidelity.md` の「封筒に包まれない応答」節に未対応として記録）。
+ * （`docs/fidelity.md` の「共通形式でない応答」節に未対応として記録）。
  *
  * **`/_control/` は対象外**（bitbank API に存在しない実験用の口なので、封筒に包まず
  * Fastify の既定 404 のまま）。control を無効にして起動したときの `/_control/state` も

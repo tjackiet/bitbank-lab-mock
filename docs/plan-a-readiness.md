@@ -30,7 +30,7 @@
 | ペア | `btc_jpy` | [数量・価格の精度](fidelity.md#数量価格の精度)（桁を登録しているのはこのペアだけ） |
 | 注文種別 | 指値（`limit`） | [指値の約定価格](fidelity.md#指値の約定価格) / [注文の固定フィールド](fidelity.md#注文の固定フィールド) |
 | 応答の形 | 互換ルート（`/v1/user/...`）が返す封筒と、注文・資産オブジェクトのフィールド。桁は `btc_jpy` と jpy の残高で測った範囲まで（**jpy 以外の資産の桁と、負値の切り捨て方向は対象外**） | [注文オブジェクトの共通形](fidelity.md#注文オブジェクトの共通形) / [資産応答の固定フィールド](fidelity.md#資産応答の固定フィールド) / [残高の桁](fidelity.md#残高の桁) |
-| 失敗の見え方 | **実 API で実測した入力**に対する error code と HTTP | [パラメータの型強制](fidelity.md#パラメータの型強制) / [絞り込みパラメータの不正値](fidelity.md#絞り込みパラメータの不正値) / [封筒に包まれない応答](fidelity.md#封筒に包まれない応答) / [ペアの実在性](fidelity.md#ペアの実在性) |
+| 失敗の見え方 | **実 API で実測した入力**に対する error code と HTTP | [パラメータの型強制](fidelity.md#パラメータの型強制) / [絞り込みパラメータの不正値](fidelity.md#絞り込みパラメータの不正値) / [共通形式でない応答](fidelity.md#共通形式でない応答) / [ペアの実在性](fidelity.md#ペアの実在性) |
 
 **それ以外は、実装されていても互換を主張しない。** 主なものは次のとおりで、いずれも「動かない」ではなく
 **「本物と同じであることをこの文書が引き受けない」**という意味である。
@@ -72,7 +72,7 @@
 | 状態の再現性 | 対応 | `POST /_control/reset` と `BITBANK_MOCK_FILL_MODE=manual` | [control 時の自動約定](fidelity.md#control-時の自動約定) / [注文 ID](fidelity.md#注文-id) / [trade ID](fidelity.md#trade-id) |
 | 時計の操作 | **一部** | `BITBANK_MOCK_CLOCK=virtual` で起動し、`POST /_control/clock` / `POST /_control/tick` | [仮想時計](fidelity.md#仮想時計) / [control の時計](fidelity.md#control-の時計) |
 | 再起動をまたぐ永続化 | **一部** | 状態ファイル（`BITBANK_MOCK_STATE_PATH`） | [状態の永続化](fidelity.md#状態の永続化) / [壊れた状態ファイル](fidelity.md#壊れた状態ファイル) / [同一状態ファイルの多重起動](fidelity.md#同一状態ファイルの多重起動) |
-| 失敗の見え方（error code と封筒） | **一部** | 互換ルートは封筒、`/_control/` は素の JSON | [エラーコード](fidelity.md#エラーコード) / [封筒に包まれない応答](fidelity.md#封筒に包まれない応答) / [配列の包み方](fidelity.md#配列の包み方) |
+| 失敗の見え方（error code と封筒） | **一部** | 互換ルートは封筒、`/_control/` は素の JSON | [エラーコード](fidelity.md#エラーコード) / [共通形式でない応答](fidelity.md#共通形式でない応答) / [配列の包み方](fidelity.md#配列の包み方) |
 | 注文・約定・残高の変化の push 受信 | **一部** | `GET /_stream/private`（WebSocket）と `GET /v1/user/subscribe`。切断は `POST /_control/stream/disconnect` / `POST /_control/stream/refuse` / `POST /_control/stream/accept` | [private stream](fidelity.md#private-stream) / [private stream のメッセージ](fidelity.md#private-stream-のメッセージ) / [private stream の発火契機](fidelity.md#private-stream-の発火契機) / [private stream の切断](fidelity.md#private-stream-の切断) |
 | push の順序の入れ替わり・重複・欠落を起こす手段 | 対応 | `POST /_control/stream/hold` / `GET /_control/stream/held` / `POST /_control/stream/release` | [private stream の順序](fidelity.md#private-stream-の順序) / [private stream の保留・再送](fidelity.md#private-stream-の保留再送) |
 | 注文を `REJECTED` にする手段 | 対応 | `POST /_control/orders/:order_id/reject` | [注文状態](fidelity.md#注文状態) / [`/_control/`](fidelity.md#_control) / [private stream の注文ペイロード](fidelity.md#private-stream-の注文ペイロード) |
@@ -89,7 +89,7 @@
 - **再起動をまたぐ永続化** — **成功応答は書き込みの成功を意味しない。** 何が保証され、何が保証されないかと、
   書き込みが効いているかの確かめ方は [`fidelity.md` の「状態の永続化」](fidelity.md#状態の永続化)にある
 - **失敗の見え方** — 実装済みのエンドポイントでも、**封筒に包まれない応答が返る経路がある**。
-  どの経路がそうなるかは [`fidelity.md` の「封筒に包まれない応答」](fidelity.md#封筒に包まれない応答)にある
+  どの経路がそうなるかは [`fidelity.md` の「共通形式でない応答」](fidelity.md#共通形式でない応答)にある
 - **push 受信** — **PubNub ではなく素の WebSocket** で配信する。market モードでは誰かが互換ルートか `/_control/` の fill / tick を叩いたときにだけ
   約定とイベントが起き（互換ルートのうち `GET /v1/user/subscribe` は状態を読まないので例外で、叩いても約定は進まない）、`POST /_control/reset` は接続を閉じる。**モック自身は順序を入れ替えず、重複も欠落も起こさない**——起こすのは上の表の
   保留・再送（`/_control/stream/*`）で、指定したとおりにしか起きない（時間で遅らせる注入・乱数での注入は無い）。
@@ -115,7 +115,7 @@
 
 注文を返す経路が同じ整形関数を共有することは
 [`fidelity.md` の「注文オブジェクトの共通形」](fidelity.md#注文オブジェクトの共通形)にある。
-**未登録のパスに何が返るかも契約の一部**なので、そこも上の「封筒に包まれない応答」で確認してほしい。
+**未登録のパスに何が返るかも契約の一部**なので、そこも上の「共通形式でない応答」で確認してほしい。
 
 ## 3. 確認してほしいこと（推測で決めた項目）
 
@@ -167,7 +167,7 @@
 
 ### 応答の形とパーサ（基準 a）
 
-- [封筒に包まれない応答](fidelity.md#封筒に包まれない応答) — **`success` キーを持たない応答が返り得る**。
+- [共通形式でない応答](fidelity.md#共通形式でない応答) — **`success` キーを持たない応答が返り得る**。
   パーサが `success` の存在を前提にしていないか
 - [注文の `canceled_at`](fidelity.md#注文の-canceled_at) — **照会経路で出すかどうかが推測。** 公式の記述では決め切れない（4 節も参照）。
   **取消の判定に `canceled_at` の有無を使わないこと**
@@ -203,14 +203,14 @@
 | [`expire_at`](fidelity.md#expire_at) | 本モックが実装する種類の注文で、実 API が非 `null` を返すか | 実 API でその種類の注文 1 件の応答を確認する |
 | [注文の `canceled_at`](fidelity.md#注文の-canceled_at) | 取消済み注文の**照会**で実 API が常に返すのか、取消の応答でだけ返すのか | 公式ドキュメントでは決め切れない（英語版と日本語版で型が食い違う）。実 API で取消済み注文を照会して確認する |
 | [約定の固定フィールド](fidelity.md#約定の固定フィールド) | base 資産側の手数料の文字列に、実 API が固定桁を付けるか | 実 API の約定 1 件の応答を確認する |
-| [封筒に包まれない応答](fidelity.md#封筒に包まれない応答) | 壊れた JSON 本文・内部エラーに実 API が何を返すか | 実 API の応答を確認する。**公式 `errors.md` からコードを決められないので、推測では封筒に包み直していない** |
+| [共通形式でない応答](fidelity.md#共通形式でない応答) | 壊れた JSON 本文・内部エラーに実 API が何を返すか | 実 API の応答を確認する。**公式 `errors.md` からコードを決められないので、推測では封筒に包み直していない** |
 | [絞り込みパラメータの不正値](fidelity.md#絞り込みパラメータの不正値) | 公式ドキュメントと実 API が食い違うとき、どちらを正とするか | **実 API 側の意味は実測で確定済み。** 残っているのは「どちらを正とするか」という**方針の判断**で、追加の観測では決まらない |
 | [解釈できない時刻を持つ state](fidelity.md#解釈できない時刻を持つ-state) | 状態ファイルの読み込み時に時刻の妥当性まで検査して fail-closed にするか | モックの内部の判断。**不変量の前提を 1 つ増やす**ことになるので、その是非 |
 | [不変量をどこで担保するか](fidelity.md#不変量をどこで担保するか)（「不変量 6 の許容差」） | 残高の検査に使う許容差の根拠 | 導出も出典も残っていない。**遷移関数だけを通って誤判定になる具体例が作れていない**ので、再現が要る |
 
 上の表は「未確定」と明記されているものだけである。**これとは別に、対応表の各節に「未実測」という
 留保が散っている**（実 API を 1 回しか観測していない、発注を伴うので測っていない、など）。
-どこにあるかは各節の「根拠」「本物との差異」を読むこと。
+どこにあるかは各節の「根拠」「実 API との差異」を読むこと。
 
 ## 5. 未実装・保証しない領域
 
@@ -257,18 +257,8 @@
 （同じパスを 2 プロセスから使うと起動しない。
 [`fidelity.md` の「同一状態ファイルの多重起動」](fidelity.md#同一状態ファイルの多重起動)）。
 
-## 7. 版と改訂の所在
+## 7. 版
 
 [`fidelity.md`](fidelity.md) に書いてあるのは、同じコミットの挙動である。`v0.1.0` タグ（2026-09-11）の時点の挙動ではない。
 
-v0.1.0 から何が変わったかは
-**[`fidelity.md` の「v0.1.0 からの改訂」](fidelity.md#v010-からの改訂)** に索引がある。
-何が・どう変わったかを 1 行ずつ、当該の小節へのリンク付きで並べてある。
-**利用側が v0.1.0 の時点の挙動を前提に何かを書いていた場合は、まずここを突き合わせてほしい。**
-
-- 改訂の印は本文でも「v0.1.0 からの改訂」に揃えてあるので、`grep` で拾える
-- 改訂前の挙動に触れている箇所は「改訂前は…」で始まる
-- パッケージの `version` は `0.1.0` のままである。**`package.json` の版数は現在の挙動を表さない**ので、
-  版の判断には使わないこと
-- **渡すとき・受け取るときに何を指定するか**は [`operations.md`](operations.md) の「どのリビジョンを渡すか」節にある
-  （タグでもブランチでもなく commit SHA を指定する。ここでは重複させない）
+`package.json` の `version` は `0.1.0` のまま更新していないので、版の判断には使わない。渡すとき・受け取るときは commit SHA を指定する（[`operations.md`](operations.md) の「どのリビジョンを渡すか」節）。

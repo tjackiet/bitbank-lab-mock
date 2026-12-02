@@ -615,7 +615,7 @@ describe("POST /v1/user/spot/order official field set", () => {
  *
  * **fail-closed であることが要点。** 停止ペアへ実際に発注したとき実 API が何を返すかは
  * 実測していないが、成功させると本番で成立しない注文について利用側が「成功する」という
- * 契約を学習してしまう。断る側に倒した（**v0.1.0 からの改訂**。改訂前は成功させていた）。
+ * 契約を学習してしまう。だから発注を受け付けない。
  *
  * **断るのは新規発注だけ。** 照会は `tests/routes/pair-whitelist.test.ts`、既存注文の取消は
  * `tests/routes/cancel-order.test.ts` が、停止ペアでも通ることを固定している。公式が
