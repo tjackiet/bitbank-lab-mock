@@ -15,7 +15,7 @@ if [[ -n "${BITBANK_MOCK_CONTROL_TOKEN:-}" ]]; then
   control_headers+=(-H "X-Control-Token: ${BITBANK_MOCK_CONTROL_TOKEN}")
 fi
 
-# 注文の状態を確かめる。**出力するだけでは完了条件の証明にならない。**
+# 注文の状態を確かめる。**出力するだけでは、期待どおりに動いた確認にならない。**
 # 例えば BITBANK_MOCK_FILL_MODE=market を明示すると、照会が市場足で約定を起こして
 # fill の前に FULLY_FILLED になりうる。その場合 /_control/ の fill は 409 を返すが、
 # 期待する状態を検査していなければシナリオを果たさないまま終了コード 0 で終わる。
