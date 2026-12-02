@@ -98,8 +98,8 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 公開 API の 1 分足を取得して、tick と同じ判定をします。
 
-- 裏で監視はしません。互換ルートへの要求（読み取りを含む）を受けるたびに、前回からの足を確かめます。
-- 判定するのは閉じた足だけです。約定は、指値に届いた足が閉じた後の最初の要求で起きます。
+- 裏で監視はしません。互換ルートへのリクエスト（読み取りを含む）を受けるたびに、前回からの足を確かめます。
+- 判定するのは閉じた足だけです。約定は、指値に届いた足が閉じた後の最初のリクエストで起きます。
 - 足の取得に失敗しても互換ルートは成功を返します。取得の状況は `GET /_control/state` の `candles` で確かめます。
 
 ### 4.3 成行注文
@@ -213,9 +213,9 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ### 7.4 REST の障害
 
-`POST /_control/faults` に `{method, path, kind, count}` を送ると、その互換ルートへの次の `count` 回の要求に障害を起こします。
+`POST /_control/faults` に `{method, path, kind, count}` を送ると、その互換ルートへの次の `count` 回のリクエストに障害を起こします。
 
-| `kind` | 要求の処理 | 利用側に返るもの |
+| `kind` | リクエストの処理 | 利用側に返るもの |
 | --- | --- | --- |
 | `rate_limit` | しない | HTTP 429 と `10009` |
 | `server_error` | しない | 5xx（本文は JSON でない文字列） |
@@ -245,7 +245,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 - 状態が変わるたびに、全体を状態ファイル（既定は `~/.bitbank-mock/sessions/default/state.json`）へ原子的に書き出します。
 - 再起動すると、注文・約定・残高・採番・時計を引き継ぎます。
-- 書き出しに失敗すると、以後は状態を変える要求をエラーにします（互換ルートは `70001`、control は 503）。照会は通ります。復帰は再起動です。
+- 書き出しに失敗すると、以後は状態を変えるリクエストをエラーにします（互換ルートは `70001`、control は 503）。照会は通ります。復帰は再起動です。
 - 同じ状態ファイルを 2 つのプロセスからは使えません。並列に流すときは `BITBANK_MOCK_STATE_PATH` を分けます。
 - 壊れた状態ファイルと、不変量を破る状態ファイルでは起動しません。自動では直しません。
 

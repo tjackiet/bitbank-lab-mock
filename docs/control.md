@@ -20,7 +20,7 @@
 | `POST` | `/_control/stream/disconnect` | private stream の接続をすべて close code `1001` で閉じ、閉じた数を `{ closed }` で返す（0 本でも 200）。状態・保留・溜めたものは残す |
 | `POST` | `/_control/stream/refuse` | 新しい接続を受け付けない状態にする（`GET /_stream/private` が upgrade の前に 503 になる）。接続中のものは閉じない |
 | `POST` | `/_control/stream/accept` | 受け付ける状態に戻す |
-| `POST` | `/_control/faults` | `{ method, path, kind, count?, status? }` で、互換ルートの（メソッド, パス）への次の `count` 回（既定 1）の要求に障害を登録する。`kind` は `rate_limit`（429）/ `server_error`（5xx）/ `no_response`（応答不明）/ `server_error_after_apply`（状態を変えたうえで 5xx） |
+| `POST` | `/_control/faults` | `{ method, path, kind, count?, status? }` で、互換ルートの（メソッド, パス）への次の `count` 回（既定 1）のリクエストに障害を登録する。`kind` は `rate_limit`（429）/ `server_error`（5xx）/ `no_response`（応答不明）/ `server_error_after_apply`（状態を変えたうえで 5xx） |
 | `GET` | `/_control/faults` | 登録した障害を登録した順に返す（`remaining` と `hits`。使い切った登録も残る） |
 | `DELETE` | `/_control/faults/:id` | 1 件取り消す |
 | `DELETE` | `/_control/faults` | すべて取り消す |
@@ -49,7 +49,7 @@ curl -s -X POST localhost:14000/_control/stream/release -H 'content-type: applic
 
 接続が 1 本も無いときの release は 409 `NO_STREAM_CLIENTS` を返します。溜めたものが誰にも届かずに消えるのを防ぐためで、保留も溜めたものも残ります。溜めたものを捨てたいときは `{"order":[]}` で release してください。
 
-溜められるのは 10,000 通までです。超えた後の変化は溜めずに、`overflowed` と `dropped`（捨てた通数）を記録し、以後の release は 409 を返します（発注などの状態を変える要求はエラーにしません）。この状態から戻すには `POST /_control/reset` を使います。溜めたものはメモリにだけあり、再起動で消えます。
+溜められるのは 10,000 通までです。超えた後の変化は溜めずに、`overflowed` と `dropped`（捨てた通数）を記録し、以後の release は 409 を返します（発注などの状態を変えるリクエストはエラーにしません）。この状態から戻すには `POST /_control/reset` を使います。溜めたものはメモリにだけあり、再起動で消えます。
 
 細かい規則は [`fidelity.md`](fidelity.md) の「private stream の保留・再送」節にあります。
 
@@ -93,7 +93,7 @@ curl -s -X POST localhost:14000/_control/faults -H 'content-type: application/js
 curl -s localhost:14000/_control/faults   # remaining と hits で、適用されたかを確かめる
 ```
 
-登録できるのは互換ルート（`/v1/user/...`。`GET /v1/user/subscribe` を含む）だけです。`/_control/` と `/_stream/private`、モックに無い（メソッド, パス）、未知のキーを含む登録には 400 を返します（`INVALID_FAULT_TARGET` の応答の `targets` に、登録できる一覧が出ます）。障害は要求の中身に関係なく適用され、壊れた本文の要求にも適用されます。登録はメモリにだけあり、`POST /_control/reset` と再起動で消えます。
+登録できるのは互換ルート（`/v1/user/...`。`GET /v1/user/subscribe` を含む）だけです。`/_control/` と `/_stream/private`、モックに無い（メソッド, パス）、未知のキーを含む登録には 400 を返します（`INVALID_FAULT_TARGET` の応答の `targets` に、登録できる一覧が出ます）。障害はリクエストの中身に関係なく適用され、壊れた本文のリクエストにも適用されます。登録はメモリにだけあり、`POST /_control/reset` と再起動で消えます。
 
 回数を数えるレート制限は実装していないので、注入しない限り 429（`10009`）は返りません。
 
@@ -112,7 +112,7 @@ curl -s localhost:14000/_control/faults   # remaining と hits で、適用さ�
 
 ## control の時計
 
-`POST /_control/tick` が進める `lastTickAt`（control の時計）は、既定の実時刻モードでは、足の `timestamp` でも tick ごとの 60 秒の前進でも、実時刻より先へは 24 時間までしか動きません。超える要求には 400（`CANDLE_TOO_FAR_AHEAD` / `CLOCK_TOO_FAR_AHEAD`）を返し、状態は変えません。戻すのは `POST /_control/clock` です（`reset` と違って注文・約定・残高は残ります）。
+`POST /_control/tick` が進める `lastTickAt`（control の時計）は、既定の実時刻モードでは、足の `timestamp` でも tick ごとの 60 秒の前進でも、実時刻より先へは 24 時間までしか動きません。超えるリクエストには 400（`CANDLE_TOO_FAR_AHEAD` / `CLOCK_TOO_FAR_AHEAD`）を返し、状態は変えません。戻すのは `POST /_control/clock` です（`reset` と違って注文・約定・残高は残ります）。
 
 詳細は [`fidelity.md`](fidelity.md) の「control の時計」節にあります。
 

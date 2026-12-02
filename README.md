@@ -93,7 +93,7 @@ bitbank Private REST API に対応する互換ルートは次のとおりです�
 | `BITBANK_MOCK_API_KEY` | 未設定（検証しない） | 認証ヘッダの検証に使う API キー。`BITBANK_MOCK_API_SECRET` と両方設定したときだけ検証し、片方だけなら起動しない。**本番のキーは使わない** |
 | `BITBANK_MOCK_API_SECRET` | 未設定（検証しない） | 同じく API シークレット。**本番のシークレットは使わない** |
 | `BITBANK_MOCK_STREAM_ASSET_KEYS` | `camel` | private stream の `asset_update` のキーの綴り。`snake` のときだけ snake_case |
-| `BITBANK_MOCK_PERSIST_FAILURE` | `degrade` | 状態ファイルへの書き出しに失敗した後の挙動。`degrade` は状態を変える要求をエラーにし、`ignore` はエラーにしない |
+| `BITBANK_MOCK_PERSIST_FAILURE` | `degrade` | 状態ファイルへの書き出しに失敗した後の挙動。`degrade` は状態を変えるリクエストをエラーにし、`ignore` はエラーにしない |
 | `BITBANK_MOCK_STATE_PATH` | `~/.bitbank-mock/sessions/default/state.json` | 状態ファイルのパス |
 | `BITBANK_MOCK_HOME` | `~/.bitbank-mock` | `BITBANK_MOCK_STATE_PATH` 未指定時のルート |
 | `BITBANK_PUBLIC_BASE_URL` | `https://public.bitbank.cc` | 足を取りに行く公開 API のベース URL |
