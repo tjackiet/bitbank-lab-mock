@@ -395,6 +395,9 @@ describe("/_control routes", () => {
     ["price が負", { price: -1 }, "INVALID_PRICE"],
     ["amount が 0", { amount: 0 }, "INVALID_AMOUNT"],
     ["amount が負", { amount: -0.001 }, "INVALID_AMOUNT"],
+    // 0 でないのに最小単位へ丸めると 0 になる値。改訂前は数量 `"0.0000"`・価格 `"0"` の約定が残った。
+    ["amount が最小単位に満たない", { amount: 5e-13 }, "INVALID_AMOUNT"],
+    ["price が最小単位に満たない", { price: 5e-9 }, "INVALID_PRICE"],
   ])("fill は %s を断り、状態を変えない", async (_label, payload, error) => {
     const { fastify, store } = await setup();
     const before = JSON.stringify(store.state());
@@ -692,6 +695,35 @@ describe("/_control routes", () => {
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: "CLOCK_TOO_FAR_AHEAD" });
     expect(JSON.stringify(store.state())).toBe(before);
+  });
+
+  // 状態ファイル由来の `lastTickAt` が日付として読めなくても、tick は 500 にならない。
+  // 改訂前は `NaN` が足の既定の `timestamp` と tick の後の時計に流れ、`toISOString()` が投げていた
+  // （実時刻モードは読めない `lastTickAt` でも起動する。仮想時計は起動時に断る）。
+  it.each([
+    ["price だけ", { price: 4_999_000 }],
+    ["timestamp の無い足", { candle: { open: 1, high: 1, low: 1, close: 1 } }],
+  ])("ticks from real time when lastTickAt is unparseable: %s", async (_label, payload) => {
+    const { fastify, store } = await setup(
+      buildState({
+        lastTickAt: "not-a-date",
+        balances: { jpy: 10_000_000 },
+        orders: [buildOrder({ id: "1", price: 5_000_000, startAmount: 0.001 })],
+      }),
+    );
+    const before = Date.now();
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/tick",
+      payload: { pair: "btc_jpy", ...payload },
+    });
+    const after = Date.now();
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { filled: unknown[] }).filled).toHaveLength(1);
+    // 前進の下限（`lastTickAt + 60 秒`）を置けないので、時計は実時刻になる。
+    const clock = Date.parse(store.state().lastTickAt);
+    expect(clock).toBeGreaterThanOrEqual(before);
+    expect(clock).toBeLessThanOrEqual(after);
   });
 
   // (a) 足の timestamp。Date の表現範囲には収まるが実時間から遠すぎる値は、

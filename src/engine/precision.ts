@@ -50,6 +50,11 @@ export function fitsDigits(n: number, digits: number): boolean {
   if (!Number.isFinite(n)) return false;
   const factor = 10 ** digits;
   const scaled = n * factor;
+  // 0 でないのに最小単位の 0 個ぶんへ丸まる値は、格子に載っていない。許容幅は格子点の
+  // 近くを通すためのもので、**0 の近くでは「最小単位に満たない値」まで通してしまう**
+  // （数量 4 桁で `5e-13`、価格 0 桁で `5e-9`。`> 0` の検査は通るので、数量 `"0.0000"` の
+  // 注文や約定になっていた。`docs/fidelity.md` の「数量・価格の精度」節）。
+  if (n !== 0 && Math.round(scaled) === 0) return false;
   const tolerance = Math.max(DIGIT_FIT_EPS, Math.abs(scaled) * DIGIT_FIT_REL);
   return Math.abs(scaled - Math.round(scaled)) < tolerance;
 }

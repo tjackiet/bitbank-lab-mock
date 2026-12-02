@@ -130,13 +130,17 @@ type TickBounds = {
  * 崩れて、同じ実時刻の 2 本が同じ窓・同じ約定時刻に落ちる。断られた側は `POST /_control/clock` で
  * 時計だけ戻せる（注文・約定・残高は残る）。
  *
+ * `lastTickAt` が日付として読めないとき（状態ファイル由来。実時刻モードはそれでも起動する）は、
+ * 前進の下限を置けないので実時刻を「いま」にする。改訂前は `NaN` がそのまま足の既定の
+ * `timestamp` と tick の後の時計に流れ、`toISOString()` が投げて 500 になっていた。
+ *
  * 過去の足はそのまま通す（過去の足を流し直す用途）。止めるのは先の側だけ。約定時刻は
  * `timestamp + 1 分` なので、**時計（`max(前進の下限, timestamp)`）より最大 1 分先に記録される**
  * （`docs/fidelity.md` の「control の時計」節）。
  */
 function realTickBounds(lastMs: number, realNowMs: number): TickBounds | null {
   const maxMs = realNowMs + MAX_CLOCK_AHEAD_MS;
-  const nowMs = Math.max(realNowMs, lastMs + CANDLE_MS);
+  const nowMs = Number.isNaN(lastMs) ? realNowMs : Math.max(realNowMs, lastMs + CANDLE_MS);
   if (nowMs > maxMs) return null;
   return {
     defaultTimestamp: nowMs,

@@ -138,6 +138,46 @@ describe("src/index.ts: 起動引数", () => {
     expect(out).toContain(`:${port}`);
     expect(port).not.toBe(14000);
   }, 40_000);
+
+  /**
+   * 指定があるのに読めないポートは、既定の 14000 へ落とさずに断る。
+   *
+   * 改訂前は読めない値を黙って捨てて次の候補か 14000 で起動していたので、**指定したつもりの
+   * ポートとは別のポートで動いた**。`0x50` と `8e3` は `Number()` なら 80 / 8000 と読める値で、
+   * 10 進の数字だけを受けることの対照。
+   */
+  it.each([
+    ["--port が数字でない", {}, ["serve", "--port", "abc"], '--port "abc"'],
+    ["--port に値が無い", {}, ["serve", "--port"], "--port に値がありません"],
+    ["--port が範囲の外", {}, ["serve", "--port", "65536"], '--port "65536"'],
+    ["--port が 16 進", {}, ["serve", "--port", "0x50"], '--port "0x50"'],
+    ["環境変数が範囲の外", { BITBANK_MOCK_PORT: "0" }, ["serve"], 'BITBANK_MOCK_PORT="0"'],
+    ["環境変数が指数", { BITBANK_MOCK_PORT: "8e3" }, [], 'BITBANK_MOCK_PORT="8e3"'],
+  ])(
+    "%s なら、状態ファイルに触れる前に終了コード 1 で断る",
+    async (_label, env, args, message) => {
+      dir = await mkdtemp(join(tmpdir(), "bitbank-mock-argv-"));
+      const statePath = join(dir, "state.json");
+
+      child = spawnServer({ BITBANK_MOCK_STATE_PATH: statePath, ...env }, args);
+      const stderr = collectStderr(child);
+      const outcome = await Promise.race([
+        waitForExit(child).then(() => "exited" as const),
+        waitUntilListening(child).then(
+          () => "listening" as const,
+          () => "exited" as const,
+        ),
+      ]);
+
+      expect(outcome).toBe("exited");
+      expect(child.exitCode).toBe(1);
+      expect(stderr()).toContain("ポートは 1 から 65535 の整数で指定してください");
+      expect(stderr()).toContain(message);
+      expect(existsSync(stateLockPath(statePath))).toBe(false);
+      expect(existsSync(statePath)).toBe(false);
+    },
+    40_000,
+  );
 });
 
 /**

@@ -1,6 +1,39 @@
 import { z } from "zod";
 
-const numStr = z.coerce.number().finite();
+/**
+ * 10 進表記の数。符号・小数点・指数は受ける（`"0.001"` / `".5"` / `"1e-3"`）。
+ * `0x10` / `0b11` / `0o17`（`Number()` は 16 / 3 / 15 と読む）と `Infinity` は受けない。
+ */
+const DECIMAL_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * 本文の数値（`amount` / `price`）。**数値か、10 進表記の文字列だけを読む。**
+ *
+ * 改訂前は `z.coerce.number()` に任せていたので、`Number()` が数として読めるものは何でも
+ * 通った——`amount: true` は 1、`amount: "0x10"` は 16、`amount: [0.5]` は 0.5 の発注になった。
+ * 公式の型は string で（`rest-api.md` の発注パラメータ表）、真偽値や配列を数として受ける根拠は
+ * 無い。**利用側の型の取り違えを、成功した発注として隠していた**（`docs/fidelity.md` の
+ * 「パラメータの型強制」節）。
+ *
+ * 文字列の前後の空白は `Number()` と同じく読み飛ばす（改訂前から通っていた形で、実 API が
+ * どう扱うかは測っていない）。読めない値は `NaN` にして落とし、フィールドごとのコード
+ * （`amount` → `40001`、`price` → `40020`）は呼び出し側が issue の経路から引く。
+ */
+function parseBodyNumber(v: unknown): number {
+  if (typeof v === "number") return v;
+  if (typeof v === "string" && DECIMAL_NUMBER.test(v.trim())) return Number(v);
+  return Number.NaN;
+}
+const numStr = z.preprocess(parseBodyNumber, z.number().finite());
+/**
+ * 任意の `price`。`null` と空文字は**未指定**として扱う（`isMissing()` と同じ線引き）。
+ * 成行で `price: null` / `price: ""` を添える利用側は改訂前から通っており、`price` は成行では
+ * 使わないので、そのまま通す。指値ではこの 2 つは欠落として先に `30012` で断られる。
+ */
+const optionalPrice = z.preprocess(
+  (v) => (v === null || v === "" ? undefined : v),
+  numStr.optional(),
+);
 const idValue = z.union([z.number(), z.string().min(1)]);
 
 /**
@@ -29,8 +62,8 @@ const idValue = z.union([z.number(), z.string().min(1)]);
  * `NaN` なので結果は変わらないが、**要素数を数えずに数値へ強制しない**という
  * 姿勢を型で示す（docs/fidelity.md の「同じ名前で複数来る値」）。
  *
- * 本文側の `numStr` は変えない（欠落は `isMissing()` が先に `3000x` で拾うため、
- * 空文字はここへ来ない）。
+ * 本文側の `numStr` は別に持つ（欠落は `isMissing()` が先に `3000x` で拾うため、
+ * 必須の値の空文字はそちらへ来ない）。
  */
 const queryNum = z.preprocess(
   (v) => (typeof v !== "string" || v.trim() === "" ? Number.NaN : v),
@@ -53,7 +86,7 @@ const queryCount = queryNum.pipe(
 export const CreateOrderRequestSchema = z.object({
   pair: z.string().min(1),
   amount: numStr.refine((n) => n > 0, "amount must be > 0"),
-  price: numStr.optional(),
+  price: optionalPrice,
   side: z.enum(["buy", "sell"]),
   type: z.enum(["market", "limit"]),
 });
