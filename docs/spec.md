@@ -292,7 +292,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 - private stream はモックからは順序どおり・重複なしで届きます。実 API は順序を保証しません。
 - `REJECTED` になる条件、成行の価格の扱い、認証の失敗に返す番号などは推測です。
 
-実 API に確かめたい点は、fidelity.md の「実 API への問い」に一覧があります。
+実 API の挙動が分かっていない点は、fidelity.md の各節に「未確認」として挙げています。
 
 ## 13. 版
 

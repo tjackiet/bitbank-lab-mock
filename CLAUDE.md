@@ -30,7 +30,8 @@
 
 ## 必須の規約
 
-- **`docs/fidelity.md` には改訂の経緯を書かない。** 現在の挙動だけを書く。
+- **`docs/fidelity.md` には改訂の経緯も、作業の進め方（誰に確認するか、優先度、検討中の案）も書かない。** 公開リポジトリの文書なので、現在の挙動と実 API との差だけを書く。`docs/spec.md` と手引きも同じ。
+- `docs/fidelity.md` の対応表の節は、本文（モックの挙動）と 4 つのラベル（根拠／実 API との差異／推測／利用側への影響）で書く。推測で決めた部分は「推測」の直下に、実 API の挙動が分かっていない点を「未確認: …か」、実 API に対応するものが無いか意図して簡略化した点を「モック独自: …」として挙げる。API ドキュメントを根拠にするときは、フィールド表・応答例・注記を英語版と日本語版の両方で見比べ、食い違うときは食い違いを書く。節の数のように項目を追加するたびに変わる数は書かない。形は `tests/docs.test.ts` が検査する。
 - **API ドキュメント（bitbank が公開している API ドキュメント）に書かれていない挙動を追加・変更したら、実装と同じ PR で `docs/fidelity.md` も直す。** PR テンプレートのチェックリスト項目でもある。
 - **`npm run lint` と `npm run typecheck` と `npm run coverage` を green にしてから PR を出す。** カバレッジの閾値は下げない前提で運用している。下げるときは理由を PR に書く。
 - PR では `ci.yml` が Node 24 で `npm ci` → lint → typecheck → coverage を実行する（`npm test` ではなく `npm run coverage`。テストの失敗と閾値割れのどちらでも失敗する。`engines.node` が `>=20` なので、ローカルが 20 系でも CI は 24 で通ること）。main 宛の PR ではさらに `security.yml`（`npm audit --audit-level=high` と gitleaks）が走り、CI が green でもこちらが失敗することがある。

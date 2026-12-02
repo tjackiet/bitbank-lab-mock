@@ -141,8 +141,11 @@ describe("docs/fidelity.md 対応表の形", () => {
    */
   const REQUIRED = ["根拠", "実 API との差異", "推測", "利用側への影響"];
 
-  /** 「推測」の下の確認先の区分。意味は `docs/fidelity.md` の「確認先」の段落。 */
-  const CONFIRM_KINDS = ["実 API", "利用側と合意", "モックの設計判断"];
+  /**
+   * 「推測」の下に挙げる箇条の区分。「未確認」は実 API の挙動が分かっていない点、
+   * 「モック独自」は実 API に対応するものが無いか、意図して簡略化した点。
+   */
+  const ASSUMPTION_KINDS = ["未確認", "モック独自"];
 
   const sections = (() => {
     const lines = FIDELITY.split("\n");
@@ -200,54 +203,45 @@ describe("docs/fidelity.md 対応表の形", () => {
   });
 
   /**
-   * 「推測」の下の確認先の箇条（区分の意味は `docs/fidelity.md` の「確認先」の段落が持つ）。
+   * 「推測」の下に挙げる箇条。
    *
-   * **何を数えるか**を先に決めておく。ここが曖昧だと、書き足した人が形を少し崩しただけで
-   * 黙って数から漏れる。
-   *
-   * - **小節**は `## 対応表` の中の `### ` 見出し 1 つ（上の `sections`）。`## ペア` や
-   *   `## 状態の不変量（PaperState v3）` の下は対応表の小節ではないので見ない
-   * - **確認先の箇条**は、`- **推測**: ` の行の**直後に続く**、字下げ 2 つの箇条
-   *   （行頭が空白 2 つと `- `）。別の行が挟まったところで終わる
-   * - 箇条は `確認先 **<区分>**: <文>` の形だけを認め、区分は `CONFIRM_KINDS` の 3 つに限る
-   * - 「推測」の値が `いいえ` で始まり、`はい` も `留保` も含まない小節は確認先を持たない。
-   *   それ以外は 1 つ以上持つ（下の「確認先の有無が「推測」の値と合っている」）
+   * - 小節は `## 対応表` の中の `### ` 見出し 1 つ（上の `sections`）
+   * - 箇条は、`- **推測**: ` の行の直後に続く、字下げ 2 つの箇条（行頭が空白 2 つと `- `）。
+   *   別の行が挟まったところで終わる
+   * - 箇条は `<区分>: <文>` の形だけを認め、区分は `ASSUMPTION_KINDS` の 2 つに限る
+   * - 「推測」の値が `いいえ` で始まり、`はい` も `留保` も含まない小節は箇条を持たない。
+   *   それ以外は 1 つ以上持つ
    */
-  const confirmItems = sections.flatMap(({ item, body }) => {
+  const assumptionItems = sections.flatMap(({ item, body }) => {
     const at = body.findIndex((l) => l.startsWith("- **推測**: "));
     const block: string[] = [];
     for (let i = at + 1; at >= 0 && i < body.length && body[i].startsWith("  - "); i++) {
       block.push(body[i]);
     }
     return block.map((line) => {
-      const m = /^ {2}- 確認先 \*\*(.+?)\*\*: (.+)$/.exec(line);
+      const m = /^ {2}- (.+?): (.+)$/.exec(line);
       return { item, line, kind: m?.[1], text: m?.[2] };
     });
   });
 
-  it("確認先の箇条を拾えている（導出が空振りしていない）", () => {
-    expect(confirmItems.filter((c) => c.kind === "実 API").length).toBeGreaterThan(20);
-    for (const kind of CONFIRM_KINDS) {
-      expect(
-        confirmItems.some((c) => c.kind === kind),
-        `${kind} が 1 つも無い`,
-      ).toBe(true);
+  it("「推測」の下の箇条を拾えている（導出が空振りしていない）", () => {
+    for (const kind of ASSUMPTION_KINDS) {
+      expect(assumptionItems.filter((c) => c.kind === kind).length).toBeGreaterThan(20);
     }
   });
 
-  it("確認先の箇条は決めた形と 3 つの区分に収まっている", () => {
-    const bad = confirmItems
-      .filter((c) => c.kind === undefined || !CONFIRM_KINDS.includes(c.kind))
+  it("「推測」の下の箇条は決めた形と 2 つの区分に収まっている", () => {
+    const bad = assumptionItems
+      .filter((c) => c.kind === undefined || !ASSUMPTION_KINDS.includes(c.kind))
       .map((c) => `${c.item}: ${c.line.trim()}`);
     expect(bad, `形か区分が違う: ${bad.join(" / ")}`).toEqual([]);
   });
 
-  it("確認先は「推測」の直下にだけ置いている", () => {
-    // 直下の外に置くと上の `confirmItems` から漏れ、数えられない確認先になる。
-    const counted = new Set(confirmItems.map((c) => `${c.item}\u0000${c.line}`));
+  it("「未確認」「モック独自」の箇条は「推測」の直下にだけ置いている", () => {
+    const counted = new Set(assumptionItems.map((c) => `${c.item}\u0000${c.line}`));
     const stray = sections.flatMap(({ item, body }) =>
       body
-        .filter((l) => /^\s*- 確認先 /.test(l) && !counted.has(`${item}\u0000${l}`))
+        .filter((l) => /^\s*- (未確認|モック独自): /.test(l) && !counted.has(`${item}\u0000${l}`))
         .map((l) => `${item}: ${l.trim()}`),
     );
     expect(stray, `「推測」の直下へ移す: ${stray.join(" / ")}`).toEqual([]);
@@ -255,97 +249,33 @@ describe("docs/fidelity.md 対応表の形", () => {
 
   /**
    * 「推測」の値が `いいえ` で始まっても、値の中に `はい`（一部が推測）か `留保` を書いていれば
-   * **条件付きのいいえ**として扱い、確認先を 1 つ以上要求する。条件の付かない `いいえ` は逆に
-   * 確認先を持ってはいけない（答えを待つ事項が無いのに、聞くべきことが残っているように読める）。
+   * 条件付きのいいえとして扱い、箇条を 1 つ以上要求する。条件の付かない `いいえ` は逆に
+   * 箇条を持ってはいけない（推測が無いのに、未確認の点が残っているように読める）。
    */
-  it("確認先の有無が「推測」の値と合っている", () => {
-    const withConfirm = new Set(confirmItems.map((c) => c.item));
+  it("箇条の有無が「推測」の値と合っている", () => {
+    const withItems = new Set(assumptionItems.map((c) => c.item));
     const missing: string[] = [];
     const extra: string[] = [];
     for (const { item, body } of sections) {
       const value =
         body.find((l) => l.startsWith("- **推測**: "))?.replace("- **推測**: ", "") ?? "";
       const plainNo = value.startsWith("いいえ") && !/はい|留保/.test(value);
-      if (!plainNo && !withConfirm.has(item)) missing.push(item);
-      if (plainNo && withConfirm.has(item)) extra.push(item);
+      if (!plainNo && !withItems.has(item)) missing.push(item);
+      if (plainNo && withItems.has(item)) extra.push(item);
     }
-    expect(missing, `誰が答えられるかが書かれていない: ${missing.join(" / ")}`).toEqual([]);
+    expect(missing, `何が推測かが書かれていない: ${missing.join(" / ")}`).toEqual([]);
     expect(
       extra,
-      `条件の付かない「いいえ」に確認先がある（留保を「推測」に書くか、確認先を外す）: ${extra.join(" / ")}`,
+      `条件の付かない「いいえ」に箇条がある（留保を「推測」に書くか、箇条を外す）: ${extra.join(" / ")}`,
     ).toEqual([]);
   });
 
-  /**
-   * 実 API への確認は、答える人がその場で答えられる**問い**にする。「…を推測で決めた」の形だと
-   * 何を聞かれているかが分からない。形の近似として、文が「か」で終わることを見る。
-   */
-  it("確認先が実 API の箇条は問いの形で終わる", () => {
-    const notQuestion = confirmItems
-      .filter((c) => c.kind === "実 API" && !c.text?.endsWith("か"))
+  /** 「未確認」は、実 API がどう振る舞うかという問いの形で書く。形の近似として「か」で終わることを見る。 */
+  it("「未確認」の箇条は問いの形で終わる", () => {
+    const notQuestion = assumptionItems
+      .filter((c) => c.kind === "未確認" && !c.text?.endsWith("か"))
       .map((c) => `${c.item}: ${c.text}`);
     expect(notQuestion, `問いの形にする: ${notQuestion.join(" / ")}`).toEqual([]);
-  });
-
-  /**
-   * 索引（`docs/fidelity.md` の `## 実 API への問い`）と、小節の確認先が実 API の箇条を突き合わせる。
-   * 索引は小節とは別の場所にあるので、**片方だけ直すと黙って食い違う**。
-   * `tests/structure.test.ts` の許可リストと同じく、両方向を見る。
-   *
-   * **何を数えるか**:
-   *
-   * - **索引の項目**は、`## 実 API への問い` の中の `### 優先度 高` / `中` / `低` の下にある
-   *   `- [<小節名>](#<アンカー>) — <問い>` の行 1 本
-   * - 索引の中で `- ` で始まる行は、この形で優先度の見出しの下に無ければ落とす
-   *   （形を崩した行を黙って数から外さないため）
-   * - 同一性は**小節名と問いの組**で見る。1 つの小節が問いを複数持つので、小節名だけでは足りない
-   * - リンク先の実在と、リンクの文字列が見出しを名指ししていることは、下の
-   *   「docs/fidelity.md の見出しを指すリンク」が見るので、ここでは重ねない
-   */
-  const index = (() => {
-    const lines = FIDELITY.split("\n");
-    const start = lines.indexOf("## 実 API への問い");
-    const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
-    const entries: Array<{ key: string; line: string }> = [];
-    const malformed: string[] = [];
-    let priority: string | undefined;
-    for (const l of start < 0 ? [] : lines.slice(start + 1, end)) {
-      if (l.startsWith("### ")) priority = /^### 優先度 (高|中|低)$/.exec(l)?.[1];
-      if (!l.startsWith("- ")) continue;
-      const m = /^- \[(.+?)\]\(#[^)]+\) — (.+)$/.exec(l);
-      if (m === null || priority === undefined) malformed.push(l);
-      else entries.push({ key: `${m[1]}\u0000${m[2]}`, line: l });
-    }
-    return { entries, malformed };
-  })();
-
-  const questions = confirmItems
-    .filter((c) => c.kind === "実 API")
-    .map((c) => `${c.item}\u0000${c.text}`);
-
-  const show = (key: string) => key.replace("\u0000", ": ");
-
-  it("索引を拾えている（導出が空振りしていない）", () => {
-    expect(index.entries.length).toBeGreaterThan(20);
-    expect(index.malformed, `形か置き場所が違う: ${index.malformed.join(" / ")}`).toEqual([]);
-  });
-
-  it("確認先が実 API の問いは、すべて索引にある", () => {
-    const listed = new Set(index.entries.map((e) => e.key));
-    const missing = questions.filter((q) => !listed.has(q)).map(show);
-    expect(missing, `「実 API への問い」へ足す: ${missing.join(" / ")}`).toEqual([]);
-  });
-
-  it("索引の問いは、すべて小節に実 API の確認先としてある", () => {
-    const asked = new Set(questions);
-    const stale = index.entries.filter((e) => !asked.has(e.key)).map((e) => show(e.key));
-    expect(stale, `小節に無いので索引から消すか直す: ${stale.join(" / ")}`).toEqual([]);
-  });
-
-  it("索引に同じ問いを 2 度載せていない", () => {
-    const seen = new Set<string>();
-    const dup = index.entries.filter((e) => seen.size === seen.add(e.key).size).map((e) => e.line);
-    expect(dup, `重複: ${dup.join(" / ")}`).toEqual([]);
   });
 });
 
