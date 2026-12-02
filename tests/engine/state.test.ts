@@ -177,8 +177,7 @@ describe("pure helpers", () => {
 });
 
 /**
- * 「記録」の時刻の最大（`docs/plan-lab-mock.md` 17.2 の決定 28）。仮想時計の
- * `POST /_control/clock` が、時計をこれより前へ置くのを断る。
+ * 「記録」の時刻の最大。仮想時計の `POST /_control/clock` が、時計をこれより前へ置くのを断る。
  */
 describe("latestRecordMs", () => {
   const at = (s: string) => Date.parse(s);
@@ -215,7 +214,7 @@ describe("latestRecordMs", () => {
     expect(latestRecordMs(traded)).toBe(at("2026-01-01T00:00:09.000Z"));
   });
 
-  // 決定 28 は `updatedAt` と `lastTickAt` を記録に含めない。含めると、`/_control/clock` の
+  // `updatedAt` と `lastTickAt` は記録に含めない。含めると、`/_control/clock` の
   // `updatedAt`（実時刻）や時計そのものが下限になり、記録の無い区間へ戻せなくなる。
   it("updatedAt と lastTickAt は数えない", () => {
     const state = buildState({
