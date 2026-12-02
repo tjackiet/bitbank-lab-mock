@@ -661,6 +661,7 @@ ACCESS-NONCE 方式は、前回受け付けた nonce より大きい値を求め
 次の応答は共通形式にならない。
 
 - `content-type: application/json` なのに JSON として読めない本文（`__proto__` キーを含む本文も同じ）: HTTP 400 と `{"statusCode":400,"code":"FST_ERR_CTP_INVALID_JSON_BODY",…}`
+- 本文が上限（Fastify の既定の 1 MiB）を超える POST: HTTP 413 と `{"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE",…}`
 - `/_control/` 配下の未登録パス: HTTP 404 と `{"message":"Route … not found","error":"Not Found","statusCode":404}`
 - ハンドラ内の想定外の例外: HTTP 500 と `{"statusCode":500,…}`。例外のメッセージが出る。互換ルートでこれが起きる経路は見つかっていない
 - `/_control/faults` で注入した障害: 429 は共通形式のまま HTTP 429、5xx は JSON でない文字列（「REST の障害注入」節）
@@ -992,7 +993,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 - `lastSuccessAt`: 直近に取得が成功した時刻。約定が止まった時点を絞り込むのに使える
 - `fillMode`: `BITBANK_MOCK_FILL_MODE` の値。`manual` では約定判定のための取得を行わないので、上の 3 つが初期値でも、それは取得していないことを意味する。`market` で未約定の注文がまだ無い場合と区別するために返している
 
-時刻は約定判定の時計（取得範囲の終端）で記録するので、`lastTickAt` と並べて読める。
+約定判定のための取得では、時刻を約定判定の時計（取得範囲の終端）で記録するので、`lastTickAt` と並べて読める。成行注文のための取得では、仮想時計のときも実時刻で記録する。そのため、仮想時計では `lastSuccessAt` と `lastTickAt` を比べられない（「仮想時計」節）。
 
 記録するのは、足を取得する 2 つの経路の両方である。1 つは約定判定のための取得、もう 1 つは成行注文の価格を決めるための取得である。後者は `fillMode` が `manual` でも行うので、`manual` でも失敗が記録されることがある。成行注文は、取得に失敗したときも、直近に足が 1 本も無いときも `70001` を返すが、どちらだったかは `candles` で区別できる。足が無かった場合は失敗として記録せず、`lastSuccessAt` だけが進む。
 
@@ -1009,7 +1010,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 - **実 API との差異**: 実 API には対応するものが無い。約定は取引所の中で起きるので、クライアントが価格を取得する経路が無い
 - **推測**: はい
   - モック独自: 取得の状況をペアごとに分けず全体で 1 つにし、互換ルートの応答には出さない
-- **利用側への影響**: 約定が起きないことだけでは、価格が注文に届いていないのか、足の取得に失敗しているのかを区別できないので、`candles` を見る。`lastError` が `null` でなければ、取得に失敗した範囲がある。その範囲は取り直さないので、約定の取りこぼしが残っている可能性があり、その実験の記録は疑って読む。いま失敗が続いているかは `consecutiveFailures > 0` で分かる。`lastSuccessAt` と `lastTickAt` を比べれば、どこまで足が取れていたかが分かる。`candles` からは分からないことが 3 つある
+- **利用側への影響**: 約定が起きないことだけでは、価格が注文に届いていないのか、足の取得に失敗しているのかを区別できないので、`candles` を見る。`lastError` が `null` でなければ、取得に失敗した範囲がある。その範囲は取り直さないので、約定の取りこぼしが残っている可能性があり、その実験の記録は疑って読む。いま失敗が続いているかは `consecutiveFailures > 0` で分かる。実時刻で動かしているときは、`lastSuccessAt` と `lastTickAt` を比べれば、どこまで足が取れていたかが分かる（仮想時計では比べられない）。`candles` からは分からないことが 3 つある
   - 複数のペアのうち 1 つだけが失敗し続けていても、ほかのペアの成功で `consecutiveFailures` は 0 に戻る。`lastError` は消えないので、失敗があったことは分かる。どのペアかは `lastError.message` の URL で読む
   - 失敗した範囲は記録していない。`lastSuccessAt` から下限を絞れるだけである。並行した取得があると、`consecutiveFailures` は終わった順に数えた値になり、始めた順に数えた回数とは限らない
   - 取得していないことは失敗ではない。`manual` のとき、`market` で未約定の注文がまだ無いとき、劣化状態のとき（`persist.lastError` が `null` でなければ約定判定を行わない）は、`candles` は初期値のままである。初期値であることは、足が取れていることを意味しない。`fillMode` と `persist` を合わせて読む
