@@ -17,7 +17,7 @@ export function fillMode(env: NodeJS.ProcessEnv = process.env): FillMode {
  * 状態ファイルへの書き出しに失敗した後の振る舞い。**既定は `degrade`**。
  *
  * v0.1.0 は失敗しても何も断らなかった（`ignore` 相当）。安全側を既定にして、env は
- * 切るための逃げ道にする（`docs/plan-lab-mock.md` 10.5 の決定）。名前付きモードにして
+ * 切るための逃げ道にする。名前付きモードにして
  * あるのは、劣化が高くつくと分かったときに `exit`（プロセス停止）を第 3 の値として
  * 足せるようにするため。空文字と未知の値は既定に落とす（他の env 読み取りと同じ規則）。
  */
@@ -35,7 +35,7 @@ export type ClockMode = "real" | "virtual";
  * 空文字と未知の値は既定に落とす（他の env 読み取りと同じ規則）。
  *
  * 仮想時計を使えるのは **control 有効かつ manual モードのときだけ**で、それ以外と同時に
- * 指定されたら起動を断る（`virtualClockConflicts()`。`docs/plan-lab-mock.md` 17.2 の決定 24）。
+ * 指定されたら起動を断る（`virtualClockConflicts()`）。
  * ここは値を読むだけで、組み合わせは見ない。
  */
 export function clockMode(env: NodeJS.ProcessEnv = process.env): ClockMode {
@@ -48,8 +48,7 @@ export function clockMode(env: NodeJS.ProcessEnv = process.env): ClockMode {
  * 起動しない。
  *
  * **warn を出して仮想時計を切る、にはしない。** warn を見落とすと、時計を進めたつもりで
- * 実時刻が記録され、確かめようとしている時間窓の実験が黙って別の条件で走るため
- * （決定 24 の「あわせて決めること」）。
+ * 実時刻が記録され、確かめようとしている時間窓の実験が黙って別の条件で走るため。
  *
  * - control が無効: 時計を動かす口（`POST /_control/clock`）が無い
  * - market モード: 足を実時刻の窓で公開 API から取るので、時計を実時刻から離すと取得の窓が
@@ -77,8 +76,8 @@ export type ApiCredentials = { key: string; secret: string };
  * `BITBANK_MOCK_API_SECRET`）。**両方が設定されたときだけ**返し、それ以外は `null`（検証しない。
  * 既定の挙動）。空文字は未設定として扱う（他の env 読み取りと同じ規則）。
  *
- * 片方だけのときも `null` を返すが、`src/index.ts` は `apiCredentialsConflict()` で起動を断る
- * （`docs/plan-lab-mock.md` 19.2 の決定 37）。ここは値を読むだけで、組み合わせは見ない。
+ * 片方だけのときも `null` を返すが、`src/index.ts` は `apiCredentialsConflict()` で起動を断る。
+ * ここは値を読むだけで、組み合わせは見ない。
  */
 export function apiCredentials(env: NodeJS.ProcessEnv = process.env): ApiCredentials | null {
   const key = env.BITBANK_MOCK_API_KEY;
@@ -91,7 +90,7 @@ export function apiCredentials(env: NodeJS.ProcessEnv = process.env): ApiCredent
  * `src/index.ts` が状態ファイルに触れる前に呼ぶ（仮想時計の `virtualClockConflicts()` と同じ扱い）。
  *
  * **warn を出して検証を切る、にはしない。** 見落とすと、署名を確かめているつもりの実験が
- * 黙って検証なしで走り、署名のずれが本番まで見つからないため（決定 37）。
+ * 黙って検証なしで走り、署名のずれが本番まで見つからないため。
  */
 export function apiCredentialsConflict(env: NodeJS.ProcessEnv = process.env): string | null {
   const key = Boolean(env.BITBANK_MOCK_API_KEY);

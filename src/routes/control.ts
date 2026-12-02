@@ -90,14 +90,14 @@ const ASSET_KEY_RE = /^[a-z0-9]+$/;
  * - tick ごとの 60 秒の単調前進（1 回ずつは小さいが、繰り返すと際限が無い）
  *
  * **仮想時計（`BITBANK_MOCK_CLOCK=virtual`）: 1 回の要求で進める幅。** 「実時刻から」の上限を外し、
- * いまの仮想時刻からこの幅までにする（`docs/plan-lab-mock.md` 17.2 の決定 27）。繰り返せば
+ * いまの仮想時刻からこの幅までにする。繰り返せば
  * 何日でも先へ進めるのは意図した操作なので止めない。打ち間違いは今と同じく 1 回の要求で断れる。
  *
  * 24 時間にしたのは、`runTick` が 1 回の tick で遡る上限（`MAX_LOOKBACK_MS`）と同じ幅で、
  * 1 分足なら 1 日分（1440 本）にあたるため。合成の tick を 1440 回重ねるまでは今までどおり
  * 通り、`4e12`（西暦 2096）のような打ち間違いはこの幅で落ちる。
  *
- * これは #20 / #21 で入れた足の `timestamp` の上限（`Date` の表現範囲 − JST オフセット、
+ * これは足の `timestamp` の上限（`Date` の表現範囲 − 9 時間、
  * `isValidCandleTimestamp`）とは別の、その内側にある制約（仮想時計でもそちらはそのまま効く）。
  * `/_control/` の中だけで持ち、互換ルート（`/v1/user/...`）の時刻には一切効かせない。
  */
@@ -160,8 +160,8 @@ function realTickBounds(lastMs: number, realNowMs: number): TickBounds | null {
  *   いまの時刻なので）。約定時刻（`applyFill` の `timestamp + 1 分`）と一致するので、
  *   **約定が時計より先に残らない**。実時刻モードと同じく 1 回で必ず 60 秒以上進む
  * - いまの時刻より前の足は断る。約定時刻が既存の記録より前になり得るため
- *   （`POST /_control/clock` の巻き戻しの下限と揃える。17.2 の決定 28）
- * - 上限は tick の後の時計がいまの時刻 + 24 時間を越えないところ（決定 27）
+ *   （`POST /_control/clock` の巻き戻しの下限と揃える）
+ * - 上限は tick の後の時計がいまの時刻 + 24 時間を越えないところ
  */
 function virtualTickBounds(virtualNowMs: number): TickBounds {
   return {
@@ -383,8 +383,8 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
    * - 実時刻モード: 上限は現在時刻 + `MAX_CLOCK_AHEAD_MS`（`advanceMs` ではさらに
    *   いまの `lastTickAt` + `MAX_CLOCK_AHEAD_MS`）。下限は無く、戻す向きにも使える
    *   （過去の足を流し直す前に時計を戻す用途がある）
-   * - 仮想時計: 上限はいまの仮想時刻 + `MAX_CLOCK_AHEAD_MS`（17.2 の決定 27）。**既存の記録
-   *   （`latestRecordMs()`）より前へは置けない**（400 `CLOCK_BEFORE_RECORDS`。決定 28）。
+   * - 仮想時計: 上限はいまの仮想時刻 + `MAX_CLOCK_AHEAD_MS`。**既存の記録
+   *   （`latestRecordMs()`）より前へは置けない**（400 `CLOCK_BEFORE_RECORDS`）。
    *   記録より後であれば戻せる。記録より前へ戻したいときは reset する
    *
    * `updatedAt` はどちらのモードでも実時刻で更新する。時計を戻しても「状態を最後に変えた時刻」は
@@ -527,13 +527,13 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
    *
    * 受け付けるのは `UNFILLED` と `INACTIVE` だけで、どの状態を受けるかは `rejectOrder()` が
    * 決める（ここで同じ集合を持ち直さない）。部分約定済みの注文を断るのは不変量 2
-   * （`REJECTED` の約定量は 0）のため。拘束は active な注文から計算するので、`REJECTED` に
+   * （`REJECTED` の約定量は 0）のため。ロックは active な注文から計算するので、`REJECTED` に
    * した時点で外れる。
    *
    * - 存在しない: 404 `ORDER_NOT_FOUND`
    * - 受け付けない状態: 409 `ORDER_NOT_ACTIVE`（`status` を添える）
    *
-   * private stream には、状態の差から `REJECTED` の `spot_order` と拘束が外れた資産の
+   * private stream には、状態の差から `REJECTED` の `spot_order` とロックが外れた資産の
    * `asset_update` が流れる（公式の stream の status の列挙には `REJECTED` が無い。
    * `docs/fidelity.md` の「private stream の注文ペイロード」節）。
    */

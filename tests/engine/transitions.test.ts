@@ -83,7 +83,7 @@ describe("placeOrder", () => {
    * `feeRate` に 0 を渡し、`price × amount` が倍精度で厳密に一致する値を選んでいる
    * （`5,000,000 × 0.0625 = 312,500`。0.0625 は 2 進で厳密で、桁 4 にも収まる）。
    * これで境界が 1 ulp ずれない。手数料を含めた側の境界は
-   * `tests/scenarios/plan-a.test.ts` が見ている。
+   * `tests/scenarios/basic.test.ts` が見ている。
    */
   it("買いは代金ちょうどの残高で通り、1 円足りなければ断る", () => {
     const placeWithJpy = (jpy: number) =>
@@ -103,7 +103,7 @@ describe("placeOrder", () => {
   });
 
   it("売りは数量ちょうどの base 残高で通り、足りなければ断る", () => {
-    // 売りが拘束するのは base の数量そのもの（`need = input.amount`）。
+    // 売りがロックするのは base の数量そのもの（`need = input.amount`）。
     const placeWithBtc = (btc: number) =>
       placeOrder(
         buildState({ balances: { jpy: 0, btc } }),

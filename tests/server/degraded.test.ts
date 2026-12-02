@@ -82,7 +82,7 @@ describe("劣化モード（persist に失敗した後）", () => {
     expect(store.persistHealth().lastError).not.toBeNull();
   }
 
-  // --- 完了条件 1: 状態を変える要求が全部断られる ---
+  // --- 状態を変える要求が全部断られる ---
 
   const MUTATING_REQUESTS: Array<{
     name: string;
@@ -155,7 +155,7 @@ describe("劣化モード（persist に失敗した後）", () => {
     }
   });
 
-  // --- 完了条件 2（これが完了条件）: 読み取りが全部 200 でメモリの状態を返す ---
+  // --- 読み取りが全部 200 でメモリの状態を返す ---
 
   it("劣化中も読み取りは全部 200 で、メモリの状態を返す", async () => {
     const { fastify, store, close } = await buildDegradable();
@@ -266,7 +266,7 @@ describe("劣化モード（persist に失敗した後）", () => {
   /**
    * private stream の切断の 3 つも状態ファイルに書かないので劣化中も通す。劣化の前に refuse した
    * stream を accept で戻せないと、劣化中も通す読み取りの `GET /_stream/private` が、復帰の手順
-   * （再起動）まで 503 のまま残る（`docs/plan-lab-mock.md` 18.2 の決定 35）。
+   * （再起動）まで 503 のまま残る。
    */
   it("劣化中も disconnect / refuse / accept は通る", async () => {
     const { fastify, store, close } = await buildDegradable();
@@ -316,7 +316,7 @@ describe("劣化モード（persist に失敗した後）", () => {
     }
   });
 
-  // --- 完了条件 3: 劣化中は読み取りを叩いても tick が約定させない ---
+  // --- 劣化中は読み取りを叩いても tick が約定させない ---
 
   it("劣化中は読み取りを叩いても market の tick が約定させない", async () => {
     const state = buildState({
@@ -362,7 +362,7 @@ describe("劣化モード（persist に失敗した後）", () => {
     }
   });
 
-  // --- 完了条件 4: ignore で v0.1.0 の挙動に戻る ---
+  // --- ignore で v0.1.0 の挙動に戻る ---
 
   it("ignore なら劣化せず、失敗しても今までどおり通る", async () => {
     const { fastify, store, close } = await buildDegradable({ mode: "ignore" });
@@ -378,7 +378,7 @@ describe("劣化モード（persist に失敗した後）", () => {
       expect(res.statusCode).toBe(200);
       expect(res.json().success).toBe(1);
       expect(store.state().orders).toHaveLength(3);
-      // 記録は ignore でも残る（PR 2）。
+      // 記録は ignore でも残る。
       expect(store.persistHealth().lastError).not.toBeNull();
     } finally {
       await close();
@@ -399,7 +399,7 @@ describe("劣化モード（persist に失敗した後）", () => {
 
       // preHandler では素通りし、persist が失敗したので preSerialization で差し替わる。
       expect(res.json()).toEqual({ success: 0, data: { code: 70001 } });
-      // 巻き戻さない（合流した書き込みの巻き戻しは安全でない。10.5 の「採らなかった案」）。
+      // 巻き戻さない（合流した書き込みの巻き戻しは安全でない）。
       // 断られた注文はメモリに残り、読み取りから見つけられる。
       expect(store.state().orders).toHaveLength(3);
       const active = await fastify.inject({

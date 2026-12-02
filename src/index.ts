@@ -67,8 +67,8 @@ async function main() {
   const persistMode = persistFailureMode();
   const host = listenHost();
 
-  // 仮想時計と矛盾する設定なら、状態ファイルに触れる前に断る（`docs/plan-lab-mock.md` 17.2 の
-  // 決定 24）。warn で済ませて実時刻へ落とすと、時計を進めたつもりの実験が黙って実時刻で走る。
+  // 仮想時計と矛盾する設定なら、状態ファイルに触れる前に断る。warn で済ませて実時刻へ落とすと、
+  // 時計を進めたつもりの実験が黙って実時刻で走る。
   const conflicts = virtualClockConflicts();
   if (conflicts.length > 0) {
     console.error(
@@ -78,9 +78,9 @@ async function main() {
     process.exit(1);
   }
 
-  // 認証のキーとシークレットが片方だけなら、同じく状態ファイルに触れる前に断る
-  // （`docs/plan-lab-mock.md` 19.2 の決定 37）。warn で済ませて検証を切ると、署名を確かめている
-  // つもりの実験が黙って検証なしで走る。値そのものは出さない。
+  // 認証のキーとシークレットが片方だけなら、同じく状態ファイルに触れる前に断る。
+  // warn で済ませて検証を切ると、署名を確かめているつもりの実験が黙って検証なしで走る。
+  // 値そのものは出さない。
   const credentialsConflict = apiCredentialsConflict();
   if (credentialsConflict !== null) {
     console.error(
@@ -97,7 +97,7 @@ async function main() {
   const lock = await acquireStateLock(statePath);
 
   // 排他を取ったあとで掃除する。ロックが無いと、他プロセスが書いている最中の
-  // 一時ファイルを消しかねない（計画 10.3 が PR 5 を PR 4 の後に置いた理由）。
+  // 一時ファイルを消しかねない。
   const swept = await sweepOrphanTempFiles(statePath, {
     logger: { warn: (m) => console.warn(m), info: (m) => console.log(m) },
   });

@@ -6,9 +6,8 @@ import { ErrorCode, type ErrorCodeValue, err } from "../routes/envelope.ts";
 import type { ApiCredentials } from "./config.ts";
 
 /**
- * 認証ヘッダの検証（`docs/plan-lab-mock.md` 19.2 の決定 37〜43。挙動の正は `docs/fidelity.md` の
- * 「認証」節）。`BITBANK_MOCK_API_KEY` と `BITBANK_MOCK_API_SECRET` を両方設定したときだけ有効になり、
- * 既定では何も見ない。
+ * 認証ヘッダの検証（挙動の正は `docs/fidelity.md` の「認証」節）。`BITBANK_MOCK_API_KEY` と
+ * `BITBANK_MOCK_API_SECRET` を両方設定したときだけ有効になり、既定では何も見ない。
  *
  * 公式 rest-api.md の「Authorization」（日本語版「認証」）の 2 方式を受ける。
  *
@@ -18,11 +17,11 @@ import type { ApiCredentials } from "./config.ts";
  * | ACCESS-NONCE | `ACCESS-KEY` / `ACCESS-NONCE` / `ACCESS-SIGNATURE` | nonce + パスとクエリ | nonce + 本文 |
  *
  * 署名は API シークレットを鍵にした HMAC-SHA256 の 16 進。**パスとクエリは要求行の生の文字列、本文は
- * 届いたバイト列をそのまま**使う（決定 39）。解析した値から組み直すと、クエリの並びや本文の空白・
+ * 届いたバイト列をそのまま**使う。解析した値から組み直すと、クエリの並びや本文の空白・
  * キーの順が違う要求まで通してしまい、中継が要求を書き換えたことを見逃す。
  */
 
-/** 認証を求める経路の接頭辞。**互換ルートだけ**（決定 41。`GET /v1/user/subscribe` も入る）。 */
+/** 認証を求める経路の接頭辞。**互換ルートだけ**（`GET /v1/user/subscribe` も入る）。 */
 const TARGET_PREFIX = "/v1/user/";
 
 /** `ACCESS-TIME-WINDOW` を省いたときの値（公式 "If not specified, 5000 will be applied by default."）。 */
@@ -39,7 +38,7 @@ export const MAX_TIME_WINDOW_MS = 60_000;
 export const MAX_REQUEST_TIME_AHEAD_MS = 1000;
 
 /**
- * 断った理由。ログにはこの固定の語だけを出す（決定 43）。**シークレット・署名・署名対象の文字列は
+ * 断った理由。ログにはこの固定の語だけを出す。**シークレット・署名・署名対象の文字列は
  * 出さない**——ヘッダの値も、どれだけ時刻がずれていたかも出さない。
  */
 export type AuthFailureReason =
@@ -94,11 +93,11 @@ function sameSecretText(a: string, b: string): boolean {
 
 /**
  * 認証ヘッダを検証する。1 つのキーとシークレットを持ち、ACCESS-NONCE 方式の直近の nonce を
- * **メモリにだけ**持つ（`docs/plan-lab-mock.md` 19.5。状態ファイルには書かず、
+ * **メモリにだけ**持つ（状態ファイルには書かず、
  * `POST /_control/reset` でも捨てない——nonce はクライアント側の数列で、シナリオを初期化しても
  * 戻らないため。再起動で消える）。
  *
- * 時刻の窓は**実時刻**で判定する（決定 40）。仮想時計（`BITBANK_MOCK_CLOCK=virtual`）は見ない——
+ * 時刻の窓は**実時刻**で判定する。仮想時計（`BITBANK_MOCK_CLOCK=virtual`）は見ない——
  * クライアントは自分の実時刻で署名するため。`now` はテストが窓の境界を踏むためだけにある。
  */
 export class AuthVerifier {
@@ -243,7 +242,7 @@ function replay(body: Buffer): Readable {
 }
 
 /**
- * 認証のフックを足す。**REST の障害注入（`registerFaultInjection()`）より先に呼ぶ**（決定 42）。
+ * 認証のフックを足す。**REST の障害注入（`registerFaultInjection()`）より先に呼ぶ**。
  *
  * `preParsing`（本文の解析の直前）で見る。`onRequest` では POST の本文がまだ読めず、
  * `preValidation` 以降では Fastify が本文を JSON として解析した後で、生のバイト列が残らない。
@@ -272,7 +271,7 @@ export function registerAuth(fastify: FastifyInstance, verifier: AuthVerifier): 
     const rawUrl = request.raw.url ?? "";
     const result = verifier.verify({ rawUrl, body, headers: request.headers });
     if (result.ok) return body === undefined ? payload : replay(body);
-    // 理由とメソッドとパス（クエリは除く）だけを出す（決定 43）。
+    // 理由とメソッドとパス（クエリは除く）だけを出す。
     request.log.warn(
       { method: request.method, path: rawUrl.split("?")[0] },
       `auth rejected: ${result.reason}`,

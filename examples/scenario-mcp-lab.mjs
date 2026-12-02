@@ -1,4 +1,4 @@
-// MCP の研究用起動口（bitbank-lab-mcp の lab/start.ts）からモックまでを通す確認。挙動確認・検証用。
+// MCP の検証用の起動スクリプト（bitbank-lab-mcp の lab/start.ts）からモックまでを通す確認。挙動確認・検証用。
 //
 // MCP を子プロセスとして起こし、MCP クライアントとして stdio の JSON-RPC で話す。MCP の private API の
 // 接続先は --private-api-origin でこのモックへ向けるので、ツールを呼ぶと MCP → モックの順に通る。

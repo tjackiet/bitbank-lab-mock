@@ -64,13 +64,13 @@ describe("pure helpers", () => {
   });
 
   /**
-   * 拘束に数えない 2 つの注文（`computeLocked()` の docstring）。ミューテーションテストで、
+   * ロックに数えない 2 つの注文（`computeLocked()` の docstring）。ミューテーションテストで、
    * どちらの `continue` を外しても既存のテストが落ちなかった（生き残った変異）。
    *
    * - 文字種が不正なペア（状態ファイル由来）: 外すと分割代入が `null` を掴んで投げ、
    *   `GET /v1/user/assets` が封筒でない 500 になる
    * - 価格を持たない買い（状態ファイル由来の active な成行）: 外すと `null × 残量` が 0 として
-   *   積まれ、拘束の無い quote 資産が地図に現れる（一覧に資産が増える）
+   *   積まれ、ロックの無い quote 資産が地図に現れる（一覧に資産が増える）
    */
   it("computeLocked: 文字種が不正なペアと、価格を持たない買いは数えない", () => {
     const state = buildState({
@@ -83,7 +83,7 @@ describe("pure helpers", () => {
   });
 
   // 素の {} は Object.prototype を継承するので、`constructor` を base に持つペアでは
-  // `locked["constructor"] ?? 0` が関数を掴み、拘束額が文字列連結になっていた。
+  // `locked["constructor"] ?? 0` が関数を掴み、ロック額が文字列連結になっていた。
   // ペアのセグメントは [a-z0-9]+ なので、この名前で当たるのは `constructor` だけ。
   it("computeLocked: Object.prototype のキーと同名の資産でも数値で積む", () => {
     const state = buildState({
@@ -116,7 +116,7 @@ describe("pure helpers", () => {
         }),
       ],
     });
-    // 残高に constructor が無いので 0。拘束 999 を引いて -999。NaN だと発注ガードが素通りする。
+    // 残高に constructor が無いので 0。ロック 999 を引いて -999。NaN だと発注ガードが素通りする。
     expect(availableOf(state, "constructor", 0)).toBe(-999);
     expect(amountOf(state.balances, "constructor")).toBe(0);
     expect(amountOf({ constructor: 3 }, "constructor")).toBe(3);
@@ -177,8 +177,7 @@ describe("pure helpers", () => {
 });
 
 /**
- * 「記録」の時刻の最大（`docs/plan-lab-mock.md` 17.2 の決定 28）。仮想時計の
- * `POST /_control/clock` が、時計をこれより前へ置くのを断る。
+ * 「記録」の時刻の最大。仮想時計の `POST /_control/clock` が、時計をこれより前へ置くのを断る。
  */
 describe("latestRecordMs", () => {
   const at = (s: string) => Date.parse(s);
@@ -215,7 +214,7 @@ describe("latestRecordMs", () => {
     expect(latestRecordMs(traded)).toBe(at("2026-01-01T00:00:09.000Z"));
   });
 
-  // 決定 28 は `updatedAt` と `lastTickAt` を記録に含めない。含めると、`/_control/clock` の
+  // `updatedAt` と `lastTickAt` は記録に含めない。含めると、`/_control/clock` の
   // `updatedAt`（実時刻）や時計そのものが下限になり、記録の無い区間へ戻せなくなる。
   it("updatedAt と lastTickAt は数えない", () => {
     const state = buildState({

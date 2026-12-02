@@ -22,7 +22,7 @@ import {
 
 /**
  * **見つかったがまだ直していない実装の不具合。** このテスト群が見つけたもので、直す PR は
- * テストを足す PR とは分けている（依頼の約束）。フラグが `true` の間は、その不具合が出す
+ * テストを足す PR とは分けている。フラグが `true` の間は、その不具合が出す
  * ずれ**だけ**を許し、それ以外は完全一致を求める。直す PR がフラグを `false` にして
  * 許容を外し、同じ PR に再現テストを足す。
  *
@@ -157,7 +157,7 @@ export class ExactModel {
     return this.orders.filter((o) => isActiveStatus(o.status));
   }
 
-  /** `docs/fidelity.md` の「拘束額」節: 買いは `price × 残量 × (1 + 手数料率)`、売りは残量。 */
+  /** `docs/fidelity.md` の「ロック額」節: 買いは `price × 残量 × (1 + 手数料率)`、売りは残量。 */
   locked(asset: string): Units {
     let sum = 0n;
     for (const o of this.active()) {

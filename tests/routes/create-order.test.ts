@@ -371,7 +371,7 @@ describe("POST /v1/user/spot/order", () => {
    * **`price` を守っているのは `placeOrder` の `refPrice <= 0` 1 行だけである。**
    * `src/schemas/requests.ts` は `amount` に `refine((n) => n > 0)` を持つのに
    * `price` には持たないので（`price: numStr.optional()`）、0 はスキーマを素通りする。
-   * その 1 行を `< 0` に変えると**価格 0 の注文が `success: 1` で通り、拘束額も 0 になる**
+   * その 1 行を `< 0` に変えると**価格 0 の注文が `success: 1` で通り、ロック額も 0 になる**
    * ——それでも 458 件が 1 件も落ちなかった（隔離コピーで実測）。
    *
    * 欠落（`30012` / `30001`）とは別のコードになることも併せて見る。0 を「未指定」と
@@ -615,7 +615,7 @@ describe("POST /v1/user/spot/order official field set", () => {
  *
  * **fail-closed であることが要点。** 停止ペアへ実際に発注したとき実 API が何を返すかは
  * 実測していないが、成功させると本番で成立しない注文について利用側が「成功する」という
- * 契約を学習してしまう。断る側に倒した（**v0.1.0 からの改訂**。改訂前は成功させていた）。
+ * 契約を学習してしまう。だから発注を受け付けない。
  *
  * **断るのは新規発注だけ。** 照会は `tests/routes/pair-whitelist.test.ts`、既存注文の取消は
  * `tests/routes/cancel-order.test.ts` が、停止ペアでも通ることを固定している。公式が
@@ -632,7 +632,7 @@ describe("発注停止のペア", () => {
   it("導出が空振りしていない（18 ペアが停止、残りは発注できる）", () => {
     expect(suspended).toHaveLength(18);
     expect(allowed).toHaveLength(OFFICIAL_PAIRS.length - 18);
-    // Plan A の `btc_jpy` は停止側に入らない（入ったらシナリオが丸ごと止まる）。
+    // `btc_jpy` は停止側に入らない（入ったら基本のシナリオが丸ごと止まる）。
     expect(suspended).not.toContain("btc_jpy");
   });
 
@@ -737,7 +737,7 @@ describe("発注停止のペア", () => {
 describe("同時未約定注文の上限", () => {
   const build = setupBuildTestServer();
 
-  /** 上限を数えるぶんの残高を持つ状態。1 本 0.001 btc × 5,000,000 円 ≒ 5,006 円の拘束。 */
+  /** 上限を数えるぶんの残高を持つ状態。1 本 0.001 btc × 5,000,000 円 ≒ 5,006 円のロック。 */
   const richState = () => buildState({ balances: { jpy: 10_000_000, btc: 100 } });
 
   const place = (fastify: Awaited<ReturnType<typeof build>>["fastify"], price = 5_000_000) =>
@@ -849,7 +849,7 @@ describe("同時未約定注文の上限", () => {
   });
 
   /**
-   * **`INACTIVE` は数に入らない**（`STATUS_KIND` の `"pending"`）。Plan A に `INACTIVE` へ
+   * **`INACTIVE` は数に入らない**（`STATUS_KIND` の `"pending"`）。本モックに `INACTIVE` へ
    * 到達する経路は無いので、状態を直接組んで固定する。ここを `"active"` 側に読み替えた
    * 実装はこのテストで落ちる。
    */
@@ -871,7 +871,7 @@ describe("同時未約定注文の上限", () => {
    * 「同時未約定注文の上限」節）。公式の文言が "Simultaneous orders" でペアに言及しないうえ、
    * 口座全体の方が制限が強く fail-closed 側に倒れる。
    *
-   * **Plan A の契約範囲（`btc_jpy` の指値）ではこの区別は付かない**——付かないからこそ、
+   * **`btc_jpy` の指値だけを使う範囲ではこの区別は付かない**——付かないからこそ、
    * どちらを選んだかをテストで固定しておく。
    */
   it("別のペアの未約定注文も同じ 1 本として数える", async () => {
@@ -978,7 +978,7 @@ describe("同時未約定注文の上限", () => {
   });
 
   /**
-   * **並行要求でも上限を超えない**（CodeRabbit の指摘で足した。PR #78 のレビュー）。
+   * **並行要求でも上限を超えない**。
    *
    * 上限の判定は 1 段目を `store.tick()` より前に置いている。**その `await` をまたいで
    * 並行要求が割り込むと、2 本とも 1 段目を通ってしまう。** 実測すると、29 本の状態へ

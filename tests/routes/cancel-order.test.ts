@@ -107,7 +107,7 @@ function openOrderIds(n: number): string[] {
   return Array.from({ length: n }, (_, i) => String(i + 1));
 }
 
-/** 与えた id の未約定の指値買いだけを持つ状態。残高は全件の拘束を賄える額にする。 */
+/** 与えた id の未約定の指値買いだけを持つ状態。残高は全件のロックを賄える額にする。 */
 function stateWithOpenOrders(ids: string[]) {
   return buildState({
     balances: { jpy: 10_000_000 },

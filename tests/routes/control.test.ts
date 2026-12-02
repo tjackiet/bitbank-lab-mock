@@ -432,7 +432,7 @@ describe("/_control routes", () => {
       return assets.find((a) => a.asset === "jpy")?.locked_amount;
     }
 
-    it("UNFILLED の注文を REJECTED にし、GET order と同じ注文を素の JSON で返す。拘束が外れる", async () => {
+    it("UNFILLED の注文を REJECTED にし、GET order と同じ注文を素の JSON で返す。ロックが外れる", async () => {
       const { fastify, store } = await setup();
       const balances = store.state().balances;
       expect(await lockedJpy(fastify)).toBe("5006.0000");
@@ -454,7 +454,7 @@ describe("/_control routes", () => {
       expect(store.state().orders[0]).toMatchObject({ status: "REJECTED", canceledAt: null });
       expect(activeOrders(store.state())).toHaveLength(0);
       expect(store.state().trades).toEqual([]);
-      // 残高は動かさず、拘束だけが外れる（拘束は active な注文から計算する）。
+      // 残高は動かさず、ロックだけが外れる（ロックは active な注文から計算する）。
       expect(store.state().balances).toEqual(balances);
       expect(await lockedJpy(fastify)).toBe("0.0000");
     });
@@ -1637,7 +1637,7 @@ describe("POST /_control/clock の advanceMs（実時刻モード）", () => {
 
 /**
  * 仮想時計（`BITBANK_MOCK_CLOCK=virtual`）での `/_control/` の時計の規則
- * （`docs/plan-lab-mock.md` 17.2 の決定 25〜28 と `docs/fidelity.md` の「仮想時計」節）。
+ * （`docs/fidelity.md` の「仮想時計」節）。
  *
  * 時計は `lastTickAt` そのもので、`/_control/clock` と `/_control/tick` でしか動かない。
  * **実時刻から十分に離した時刻（2020 年）から始める**——実時刻の上限や実時刻の記録が混ざれば、
@@ -1711,7 +1711,7 @@ describe("仮想時計の /_control/", () => {
     },
   );
 
-  // 決定 27: 実時刻から 24 時間の上限は外し、1 回で進める幅を 24 時間までにする。
+  // 実時刻から 24 時間の上限は外し、1 回で進める幅を 24 時間までにする。
   it("1 回に 24 時間を超えて進める指定は断り、24 時間ずつ 2 回なら 48 時間先まで進む", async () => {
     const { clock, store } = await setup();
     const tooFar = await clock({ advanceMs: MAX_CLOCK_AHEAD_MS + 1 });
@@ -1741,7 +1741,7 @@ describe("仮想時計の /_control/", () => {
   });
 
   /**
-   * 決定 28: 既存の記録（注文の orderedAt / canceledAt と trade の executedAt）より前へは
+   * 既存の記録（注文の orderedAt / canceledAt と trade の executedAt）より前へは
    * 戻せない。記録より後であれば、いまの時刻より前へも戻せる。
    */
   describe("巻き戻し", () => {
@@ -1758,7 +1758,7 @@ describe("仮想時計の /_control/", () => {
             executedAmount: 0.001,
             executedNotional: 5_000,
             orderedAt: iso(V0),
-            // updatedAt は記録に含めない（決定 28）。ここを下限にしないことも見る。
+            // updatedAt は記録に含めない。ここを下限にしないことも見る。
             updatedAt: iso(V0 + 50_000),
           }),
         ],
@@ -1915,7 +1915,7 @@ describe("仮想時計の /_control/", () => {
     });
   });
 
-  // 決定 25: reset は状態を作り直す（`freshState()`）ので、時計は実時刻に戻る。
+  // reset は状態を作り直す（`freshState()`）ので、時計は実時刻に戻る。
   it("reset で時計は実時刻に戻り、以後の記録も実時刻から始まる", async () => {
     const { clock, fastify, store } = await setup();
     await clock({ advanceMs: MAX_CLOCK_AHEAD_MS });

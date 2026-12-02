@@ -140,7 +140,7 @@ export const createOrderRoutes: FastifyPluginAsync = async (fastify) => {
     // （新しい「active の定義」を作らないため。`src/engine/state.ts` の `STATUS_KIND`）。
     // **単位は口座全体で、ペアで分けない。** 公式の文言が "Simultaneous orders" でペアに
     // 言及せず、口座全体の方が制限が強く fail-closed 側に倒れるためである。**推測であり、
-    // Plan A の契約範囲（`btc_jpy` の指値）ではペア単位と区別が付かない。**
+    // このモックの対象範囲（`btc_jpy` の指値）ではペア単位と区別が付かない。**
     //
     // 位置を桁の検査より**後ろ**にしたのは、`cancel_orders` の件数上限をスキーマ検証の後に
     // 置いたのと同じ理由で、既存の（実測済みの）優先順を動かさないため。**桁や停止ペアと

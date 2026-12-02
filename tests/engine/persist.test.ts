@@ -101,7 +101,7 @@ const V1_STATE = {
 };
 
 // 売り注文の量は btc 残高（0.001）以下でなければならない。v2 のエンジンも発注時に
-// availableOf で拘束を見ていたので、これを超える openOrders は v2 では作れない。
+// availableOf でロックを見ていたので、これを超える openOrders は v2 では作れない。
 // 超えていると移行後に不変量 6（locked <= 残高）を破り、書き戻した v3 が読めなくなる。
 const V2_STATE = {
   ...V1_STATE,
@@ -236,7 +236,7 @@ describe("読み込み時の不変量検査", () => {
     expect(await readFile(path, "utf-8")).toBe(content);
   });
 
-  // 不変量 6 の検査は資産キーで残高と拘束を引く。`constructor` という資産名では
+  // 不変量 6 の検査は資産キーで残高とロックを引く。`constructor` という資産名では
   // Object.prototype の継承値を掴んで比較が NaN になり、この state が素通りしていた。
   it("資産名が Object.prototype のキーでも fail-closed になる", async () => {
     const state = buildState({
@@ -278,7 +278,7 @@ describe("読み込み時の不変量検査", () => {
     expect(store.state()).toEqual(state);
   });
 
-  // 不変量 6 の拘束額は手数料込みなので、SessionStore と同じ手数料率で判定しないと
+  // 不変量 6 のロック額は手数料込みなので、SessionStore と同じ手数料率で判定しないと
   // 境界の注文で結果が変わる。loadOrInitDefault は opts.feeRate をそのまま渡す。
   it("不変量 6 の判定には呼び出し側の手数料率を使う", async () => {
     const price = 5_000_000;
@@ -289,14 +289,14 @@ describe("読み込み時の不変量検査", () => {
     });
     await writeFile(path, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
 
-    // 既定の手数料率では手数料の分だけ拘束が残高を超える。
+    // 既定の手数料率では手数料の分だけロックが残高を超える。
     const withFee = await loadState(path);
     expect(withFee.success).toBe(false);
     if (withFee.success) throw new Error("unreachable");
     expect(withFee.error).toContain("6: locked[jpy]=");
     await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow();
 
-    // 手数料 0 の store では拘束はちょうど残高に等しく、違反ではない。
+    // 手数料 0 の store ではロックはちょうど残高に等しく、違反ではない。
     expect(await loadState(path, { feeRate: 0 })).toEqual({ success: true, data: state });
     const store = await loadOrInitDefault(1_000_000, { path, feeRate: 0, fillMode: "manual" });
     expect(store.state()).toEqual(state);

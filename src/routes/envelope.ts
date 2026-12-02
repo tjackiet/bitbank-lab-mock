@@ -43,7 +43,7 @@ export const ErrorCode = {
    * `docs/fidelity.md` の「レート制限」節）。
    *
    * **モックが返すのは `/_control/faults` で `rate_limit` を注入したときだけ**で、回数を数える
-   * レート制限は持たない（`docs/plan-lab-mock.md` 18.2 の決定 32）。返す経路は
+   * レート制限は持たない。返す経路は
    * `src/server/faults.ts` の 1 か所で、HTTP ステータスを 429 にするのもそこである（`err()` は
    * ステータスに触らない）。
    */
@@ -199,7 +199,7 @@ export const ErrorCode = {
    * **停止ペアへ実際に発注したとき実 API がこの番号を返すことは実測していない**（発注は
    * 実弾になるため測れない）。errors.md の意味が一致するので選んだ**推測**である。
    * 成功させる方が危ない——本番で成立しない注文について、利用側が「成功する」という契約を
-   * 学習してしまう。だから fail-closed に倒した（**v0.1.0 からの改訂**。改訂前は成功させていた）。
+   * 学習してしまう。だから fail-closed にしている。
    *
    * **取消には使わない。** 公式は `stop_order`（"order suspended flag"）と
    * `stop_order_and_cancel`（"order **and cancel** suspended flag"）を書き分けており

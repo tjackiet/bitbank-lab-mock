@@ -218,7 +218,7 @@ export function defaultStatePath(sessionId: string, env: NodeJS.ProcessEnv = pro
 
 export type LoadStateOptions = {
   /**
-   * 不変量 6（拘束は残高を超えない）の判定に使う手数料率。買いの拘束額は手数料込みなので、
+   * 不変量 6（ロックは残高を超えない）の判定に使う手数料率。買いのロック額は手数料込みなので、
    * SessionStore が使う値と揃えないと境界の注文で判定がずれる。既定は公称テイカー手数料。
    */
   feeRate?: number;
@@ -472,7 +472,7 @@ export async function saveState(
  * 無害だが、状態ディレクトリに溜まり続ける。
  *
  * **呼ぶ側が状態ファイルの排他を持っていること。** ロックが無いと、他プロセスが今まさに
- * 書いている最中の一時ファイルを消しかねない（計画 10.3 が PR 5 を PR 4 の後に置いた理由）。
+ * 書いている最中の一時ファイルを消しかねない。
  * そのため `loadOrInitDefault()` ではなく `src/index.ts` の起動経路から呼ぶ。
  *
  * **失敗しても起動を止めない。** 掃除は見た目の問題で、消せなくても動作に影響しない。

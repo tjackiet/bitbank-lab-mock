@@ -181,7 +181,7 @@ describe("src/index.ts: 起動引数", () => {
 });
 
 /**
- * 仮想時計（`BITBANK_MOCK_CLOCK=virtual`）の配線（`docs/plan-lab-mock.md` 17.2 の決定 24・25）。
+ * 仮想時計（`BITBANK_MOCK_CLOCK=virtual`）の配線。
  *
  * - control 有効かつ manual のときだけ起動し、それ以外と同時に指定されたら**起動を断る**。
  *   断る判定は状態ファイルに触れる前（ロックも取らない）
@@ -289,8 +289,7 @@ describe("src/index.ts: 仮想時計", () => {
 });
 
 /**
- * 認証ヘッダの検証（`BITBANK_MOCK_API_KEY` / `BITBANK_MOCK_API_SECRET`）の配線
- * （`docs/plan-lab-mock.md` 19.2 の決定 37・43）。
+ * 認証ヘッダの検証（`BITBANK_MOCK_API_KEY` / `BITBANK_MOCK_API_SECRET`）の配線。
  *
  * - **片方だけ設定したら起動を断る**。断る判定は状態ファイルに触れる前（ロックも取らない）で、
  *   仮想時計の条件違反と同じ扱い

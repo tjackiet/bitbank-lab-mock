@@ -6,15 +6,15 @@ import { routeKey } from "./degraded.ts";
 
 /**
  * REST の障害注入。`/_control/faults` に「次の N 回の（メソッド, パス）に、この種類の故障を起こす」を
- * 登録し、互換ルートへの要求が当たるたびに残り回数を 1 減らす（`docs/plan-lab-mock.md` 18.2 の
- * 決定 29〜34・36。挙動の正は `docs/fidelity.md` の「REST の障害注入」節）。
+ * 登録し、互換ルートへの要求が当たるたびに残り回数を 1 減らす
+ * （挙動の正は `docs/fidelity.md` の「REST の障害注入」節）。
  *
  * **乱数も時間も使わない。** 指定したとおりにしか起きないので、同じシナリオが毎回同じ結果になる
- * （private stream の保留・再送と同じ性質。17.2 の決定 19）。
+ * （private stream の保留・再送と同じ性質）。
  */
 
 /**
- * 故障の種類（決定 30）。
+ * 故障の種類。
  *
  * - `rate_limit`: 状態を変えずに HTTP 429 + 封筒 `10009`
  * - `server_error`: 状態を変えずに 5xx
@@ -33,7 +33,7 @@ export type FaultKind = (typeof FAULT_KINDS)[number];
 /** 5xx の種類で `status` を省いたときの値。 */
 export const DEFAULT_SERVER_ERROR_STATUS = 500;
 
-/** 故障を当てられる経路の接頭辞。**互換ルートだけ**（決定 31）。 */
+/** 故障を当てられる経路の接頭辞。**互換ルートだけ**。 */
 const TARGET_PREFIX = "/v1/user/";
 
 /** 登録の本文で受けるキー。これ以外のキーがあれば断る（打ち間違いを既定値で黙って通さない）。 */
@@ -50,7 +50,7 @@ export type FaultView = {
   status: number | null;
   /** 登録した回数。 */
   count: number;
-  /** 残り回数。0 になっても一覧に残す（決定 33）。 */
+  /** 残り回数。0 になっても一覧に残す。 */
   remaining: number;
   /** 当たった回数（`count - remaining`）。 */
   hits: number;
@@ -94,8 +94,8 @@ export function serverErrorBody(status: number): string {
 }
 
 /**
- * 登録した故障を持ち、要求に当てる。**`PaperState` の外（メモリ）に持ち、reset で捨てる**（決定 33）。
- * 状態ファイルに書かないので、書き出しに失敗した後の劣化中も登録・参照・取消を通す（決定 34）。
+ * 登録した故障を持ち、要求に当てる。**`PaperState` の外（メモリ）に持ち、reset で捨てる**。
+ * 状態ファイルに書かないので、書き出しに失敗した後の劣化中も登録・参照・取消を通す。
  */
 export class FaultInjector {
   /** 故障を当てられる（メソッド, パス）。`routeKey()` の形。サーバが登録した互換ルートから集める。 */
@@ -120,7 +120,7 @@ export class FaultInjector {
   start(): void {
     if (this.unsubscribe) return;
     this.unsubscribe = this.store.onStateChange((change) => {
-      // 前の実験で使い残した登録を、次のシナリオの最初の要求に当てない（17.2 の決定 21 と同じ考え方）。
+      // 前の実験で使い残した登録を、次のシナリオの最初の要求に当てない。
       if (change.kind === "reset") this.registrations = [];
     });
   }
@@ -204,8 +204,8 @@ export class FaultInjector {
   }
 
   /**
-   * 要求 1 本ぶんの故障を取り出す。**同じ（メソッド, パス）の登録は、登録した順に使い切る**
-   * （決定 29）。残りのある最初の登録を 1 減らして返す。当たらなければ `null`。
+   * 要求 1 本ぶんの故障を取り出す。**同じ（メソッド, パス）の登録は、登録した順に使い切る**。
+   * 残りのある最初の登録を 1 減らして返す。当たらなければ `null`。
    */
   take(method: string, url: string): FiredFault | null {
     const key = routeKey(method, url);
@@ -221,10 +221,10 @@ export class FaultInjector {
  * 認証の検証を有効にしたときは、**認証のフック（`src/server/auth.ts` の `registerAuth()`）より後に呼ぶ**。
  *
  * - `preParsing`: 故障を取り出す。**劣化の判定（`preHandler`）より前**なので、劣化中でも故障が先に
- *   当たり、回数も減る（決定 34）。429 と 5xx は**ハンドラへ入る前に**ここで返す——ハンドラの中の
- *   `store.tick()` が market モードで約定を起こさないように（決定 30）。本文の解析より前でもあるので、
- *   壊れた本文の要求にも当たる（要求の中身に依らず当たる。決定 29）。**認証の判定より後**で、
- *   認証に通らない要求には当たらず、回数も減らない（`docs/plan-lab-mock.md` 19.2 の決定 42）。
+ *   当たり、回数も減る。429 と 5xx は**ハンドラへ入る前に**ここで返す——ハンドラの中の
+ *   `store.tick()` が market モードで約定を起こさないように。本文の解析より前でもあるので、
+ *   壊れた本文の要求にも当たる（要求の中身に依らず当たる）。**認証の判定より後**で、
+ *   認証に通らない要求には当たらず、回数も減らない。
  *   `onRequest` でなく `preParsing` に置くのはこのためで、認証は POST の本文を読んでから判定するので
  *   `onRequest` では済まない。同じ `preParsing` の中では足した順に走り、先のフックが応答を送り終えた
  *   要求では後のフックが走らない
@@ -232,7 +232,7 @@ export class FaultInjector {
  *   最後まで通した後、送る直前に接続を切るか、応答を 5xx に差し替える。劣化中にハンドラへ入れず
  *   `70001` を返した要求も同じく切るか差し替える（状態はもともと変わらない）
  *
- * 保留中の private stream との間に特例は無い（決定 36）。状態の差し替えが溜まるだけである。
+ * 保留中の private stream との間に特例は無い。状態の差し替えが溜まるだけである。
  */
 export function registerFaultInjection(fastify: FastifyInstance, injector: FaultInjector): void {
   /** ハンドラの後で応答を切るか差し替える故障。`preParsing` で置き、`onSend` で取り出す。 */
@@ -255,7 +255,7 @@ export function registerFaultInjection(fastify: FastifyInstance, injector: Fault
     request.log.info(`fault injected: ${fault.kind}`);
     // 本文は**文字列で**渡す。オブジェクトで渡すと劣化の判定の `preSerialization`
     // （`src/server/http.ts` の `registerDegradedGuard()`）が走り、劣化中の状態を変える経路では
-    // この応答を `70001` に差し替えてしまう。故障は劣化より先に当てる（決定 34）。
+    // この応答を `70001` に差し替えてしまう。故障は劣化より先に当てる。
     if (fault.kind === "rate_limit") {
       return reply
         .code(429)

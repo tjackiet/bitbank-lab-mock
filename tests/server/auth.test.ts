@@ -21,8 +21,7 @@ import { connectStream, stubFetchCandles } from "../routes/helpers.ts";
 import { hmacHex, nonceHeaders, OFFICIAL_SAMPLES, timeWindowHeaders } from "./auth-sign.ts";
 
 /**
- * 認証ヘッダの検証（`src/server/auth.ts`。`docs/plan-lab-mock.md` 19.2 の決定 37〜43、挙動の正は
- * `docs/fidelity.md` の「認証」節）。
+ * 認証ヘッダの検証（`src/server/auth.ts`。挙動の正は `docs/fidelity.md` の「認証」節）。
  *
  * 署名は `tests/server/auth-sign.ts` が**公式の記述だけから**作る。その関数が公式のサンプルと同じ
  * 署名を出すことを最初に確かめ、残りはその関数で作った要求を投げる。
@@ -472,7 +471,7 @@ describe("認証ヘッダの検証（HTTP）", () => {
   });
 
   /**
-   * 断るときは HTTP 200 + 封筒で、状態を変えず、登録した故障の回数を減らさない（決定 42）。
+   * 断るときは HTTP 200 + 封筒で、状態を変えず、登録した故障の回数を減らさない。
    * 断った後に正しい署名の要求を送ると、登録した故障がそちらに当たる——回数が残っていた証拠。
    */
   it.each<[string, () => Record<string, string>, number]>([
@@ -543,7 +542,7 @@ describe("認証ヘッダの検証（HTTP）", () => {
     stream.ws.terminate();
   });
 
-  // 未登録パスは検証の対象外で、ヘッダの有無に依らず従来どおり 20003（決定 41）。
+  // 未登録パスは検証の対象外で、ヘッダの有無に依らず従来どおり 20003。
   it("未登録の /v1/user/ パスは検証せず、従来どおり 20003 を返す", async () => {
     const { fastify } = await build();
     for (const headers of [{}, tw({ path: "/v1/user/spot/ping" })]) {
@@ -566,7 +565,7 @@ describe("認証ヘッダの検証（HTTP）", () => {
     expect(signed.json()).toEqual({ success: 0, data: { code: 70001 } });
   });
 
-  // nonce はクライアント側の数列で、シナリオを初期化しても戻らない（docs/plan-lab-mock.md 19.5）。
+  // nonce はクライアント側の数列で、シナリオを初期化しても戻らない。
   it("直近の nonce は POST /_control/reset で捨てない", async () => {
     const { fastify } = await build();
     const path = "/v1/user/assets";

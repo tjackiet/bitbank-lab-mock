@@ -3,7 +3,7 @@ export type PairPrecision = {
   priceDigits: number;
 };
 
-/** Plan A 定数。出典: GET /spot/pairs の amount_digits / price_digits（btc_jpy）。 */
+/** 定数。出典: GET /spot/pairs の amount_digits / price_digits（btc_jpy）。 */
 export const BTC_JPY_PRECISION: PairPrecision = {
   amountDigits: 4,
   priceDigits: 0,
@@ -27,7 +27,7 @@ export function precisionOf(pair: string): PairPrecision {
  * 桁に載っているかの判定に使う、スケール後の値と整数の差の許容幅（絶対値の側）。
  *
  * **桁の検査は量を格子へ載せる保証ではない**（docs/fidelity.md の不変量 5 の節の末尾）。
- * 量を本当に格子へ量子化するのは Phase 2（整数最小単位への移行）の話。
+ * 量を本当に格子へ量子化するには、整数最小単位への移行が要る。
  */
 const DIGIT_FIT_EPS = 1e-8;
 

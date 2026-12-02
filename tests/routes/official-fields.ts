@@ -202,7 +202,7 @@ export const OFFICIAL_TRADE_FIELDS: Record<string, FieldCheck> = {
  */
 export const UNIMPLEMENTED_TRADE_FIELDS = ["position_side", "profit_loss", "interest"];
 
-/** 本モックが返す注文の type。公式の enum のうち Plan A で実装する 2 値。 */
+/** 本モックが返す注文の type。公式の enum のうち実装している 2 値。 */
 export const IMPLEMENTED_ORDER_TYPES = ["limit", "market"];
 
 type ShapeResult = { keys: string[]; badTypes: string[] };

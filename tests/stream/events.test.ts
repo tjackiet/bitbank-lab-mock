@@ -45,7 +45,7 @@ function withLimitBuy(base: PaperState = buildState()) {
 }
 
 describe("stateChangeMessages: 注文", () => {
-  it("指値の発注は spot_order_new 1 通と、拘束が動いた資産の asset_update", () => {
+  it("指値の発注は spot_order_new 1 通と、ロックが動いた資産の asset_update", () => {
     const prev = buildState();
     const { state: next } = withLimitBuy(prev);
     const ms = stateChangeMessages(prev, next, OPTS);
@@ -112,7 +112,7 @@ describe("stateChangeMessages: 注文", () => {
     expect(o.executed_at).toBe(Date.parse(T));
   });
 
-  it("取消は spot_order（canceled_at 付き）と、拘束が外れた資産だけ。約定は流れない", () => {
+  it("取消は spot_order（canceled_at 付き）と、ロックが外れた資産だけ。約定は流れない", () => {
     const { state: prev, order } = withLimitBuy();
     const { state: next } = must(cancelOrder(prev, order.id, T1));
     const ms = stateChangeMessages(prev, next, OPTS);
@@ -209,7 +209,7 @@ describe("stateChangeMessages: 資産", () => {
     expect(snake.free_amount).toBe(jpy?.free_amount);
   });
 
-  it("拘束額は渡した料率で計算する（REST の locked_amount と同じ率）", () => {
+  it("ロック額は渡した料率で計算する（REST の locked_amount と同じ率）", () => {
     const prev = buildState();
     const { state: next } = withLimitBuy(prev);
     const zero = params(stateChangeMessages(prev, next, { feeRate: 0, assetKeys: "snake" }).at(-1));

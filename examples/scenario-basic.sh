@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# プラン A のデモ: 指値を発注し、/_control/ で約定させ、残高の三段（発注前 → 拘束 → 約定後）を見る。
+# 基本のデモ: 指値を発注し、/_control/ で約定させ、残高の三段（発注前 → ロック → 約定後）を見る。
 # 後半では private stream を切り、繋がらない間も REST の発注と照合が通ることを見る。
 #
 # 前提: BITBANK_MOCK_CONTROL=1 でモックを起動しておくこと（fillMode の既定が manual になる）。
@@ -15,7 +15,7 @@ if [[ -n "${BITBANK_MOCK_CONTROL_TOKEN:-}" ]]; then
   control_headers+=(-H "X-Control-Token: ${BITBANK_MOCK_CONTROL_TOKEN}")
 fi
 
-# 注文の状態を確かめる。**出力するだけでは完了条件の証明にならない。**
+# 注文の状態を確かめる。**出力するだけでは、期待どおりに動いた確認にならない。**
 # 例えば BITBANK_MOCK_FILL_MODE=market を明示すると、照会が市場足で約定を起こして
 # fill の前に FULLY_FILLED になりうる。その場合 /_control/ の fill は 409 を返すが、
 # 期待する状態を検査していなければシナリオを果たさないまま終了コード 0 で終わる。
@@ -94,7 +94,7 @@ echo "$before_json"
 require_status "$before_json" "UNFILLED" "約定前の GET order"
 
 # 発注の時点で free が減り、同額が locked に移る。onhand はまだ動かない。
-# 拘束額には手数料が含まれる（詳細は docs/fidelity.md の「拘束額」の節）。
+# ロック額には手数料が含まれる（詳細は docs/fidelity.md の「ロック額」の節）。
 echo "発注後の jpy（free が減り locked へ移る）:"
 jpy_balance
 
