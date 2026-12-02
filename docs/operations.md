@@ -64,7 +64,7 @@ curl -s "localhost:14000$P" -H "ACCESS-KEY: dummy" -H "ACCESS-REQUEST-TIME: $T" 
 
 ## 状態ファイル
 
-状態（注文・約定・仮想残高）はファイルに書き出し、再起動後も引き継ぎます。場所は `BITBANK_MOCK_STATE_PATH`（既定は `~/.bitbank-mock/sessions/default/state.json`）です。
+状態ファイル（既定のファイル名は `state.json`）には、注文・約定・残高、ID の連番、時計の値をまとめて保存します。サーバは起動時にこのファイルを読み込み、前回の続きから再開します。場所は `BITBANK_MOCK_STATE_PATH`（既定は `~/.bitbank-mock/sessions/default/state.json`）です。
 
 ### 起動時の検査
 
