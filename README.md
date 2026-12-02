@@ -89,7 +89,7 @@ bitbank Private REST API に対応する互換ルートは次のとおりです�
 | `BITBANK_MOCK_CLOCK` | `real`（実時刻） | `virtual` で仮想時計にする。control が有効で `manual` モードのときだけ使える（それ以外では起動しない） |
 | `BITBANK_MOCK_HOST` | control 有効時 `127.0.0.1`、無効時 `0.0.0.0` | listen アドレス |
 | `BITBANK_MOCK_PORT` | `14000` | listen ポート |
-| `BITBANK_MOCK_CONTROL_TOKEN` | 未設定 | 非ループバックからの `/_control/` に必要な `X-Control-Token` |
+| `BITBANK_MOCK_CONTROL_TOKEN` | 未設定 | 手元以外からの `/_control/` に必要な `X-Control-Token`（[`docs/control.md`](docs/control.md) の「アクセスの制限」） |
 | `BITBANK_MOCK_API_KEY` | 未設定（検証しない） | 認証ヘッダの検証に使う API キー。`BITBANK_MOCK_API_SECRET` と両方設定したときだけ検証し、片方だけなら起動しない。**本番のキーは使わない** |
 | `BITBANK_MOCK_API_SECRET` | 未設定（検証しない） | 同じく API シークレット。**本番のシークレットは使わない** |
 | `BITBANK_MOCK_STREAM_ASSET_KEYS` | `camel` | private stream の `asset_update` のキーの綴り。`snake` のときだけ snake_case |

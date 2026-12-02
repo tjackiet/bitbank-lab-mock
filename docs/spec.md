@@ -167,7 +167,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ## 6. private stream
 
-`ws://<host>:<port>/_stream/private` に WebSocket で接続します。PubNub ではないので、PubNub SDK では接続できません。接続時の認証はありません。
+`ws://<host>:<port>/_stream/private` に WebSocket で接続します。PubNub ではないので、PubNub SDK では接続できません。接続時の認証はありません。ただし、外部の Web ページからの接続（`Origin` ヘッダがループバックでないもの）には 403 を返します。
 
 | `method` | 送るタイミング | 内容 |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ## 7. control
 
-`BITBANK_MOCK_CONTROL=1` のときだけ使えます。応答は互換ルートの形式（`success` / `data`）ではなく、通常の JSON です。失敗は HTTP ステータス（400 / 403 / 404 / 409 / 503）で表します。ループバック以外からのアクセスには `X-Control-Token` が必要です。各エンドポイントの詳細は [`control.md`](control.md) にあります。
+`BITBANK_MOCK_CONTROL=1` のときだけ使えます。応答は互換ルートの形式（`success` / `data`）ではなく、通常の JSON です。失敗は HTTP ステータス（400 / 403 / 404 / 409 / 503）で表します。手元からのリクエスト（接続元・`Host`・`Origin` がループバック）はそのまま通り、それ以外には `X-Control-Token` が必要です。各エンドポイントの詳細は [`control.md`](control.md) にあります。
 
 ### 7.1 データの操作
 

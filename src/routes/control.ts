@@ -6,6 +6,7 @@ import { fitsDigits, precisionOf } from "../engine/precision.ts";
 import { freshState, isActive, latestRecordMs, pairAssets, remainingOf } from "../engine/state.ts";
 import { fillOrder, MAX_QUANTITY, rejectOrder } from "../engine/transitions.ts";
 import type { FaultInjector } from "../server/faults.ts";
+import { hasForeignOrigin, isLoopbackHost } from "../server/origin.ts";
 import { formatOrder, formatTrade } from "./format.ts";
 import { asRecord } from "./params.ts";
 
@@ -202,11 +203,29 @@ function releaseOrder(body: unknown): number[] | undefined | null {
  */
 export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fastify, opts) => {
   /**
-   * 許可判定。ループバックからは無条件に通し、それ以外は `X-Control-Token` が
-   * `opts.token` と一致するときだけ通す。トークン未設定なら非ループバックは常に 403。
+   * 許可判定。手元からのリクエストはトークンなしで通し、それ以外は `X-Control-Token` が
+   * `opts.token` と一致するときだけ通す。トークン未設定なら、手元以外は常に 403。
+   *
+   * 手元からのリクエストとは、次の 3 つをすべて満たすもの。
+   *
+   * - TCP の接続元がループバック
+   * - `Host` ヘッダがループバックの名前かアドレス
+   * - `Origin` ヘッダが無いか、ループバックのページ
+   *
+   * 接続元だけで決めないのは、同じ PC のブラウザで開いた外部のページも接続元がループバックに
+   * なるため（`src/server/origin.ts`）。本文なしの POST は、ブラウザが事前確認なしで送るので、
+   * 接続元だけで通すと、外部のページから `POST /_control/reset` で状態を消せる。
+   * トークンは外部のページには付けられない（独自ヘッダは事前確認が要り、モックは `OPTIONS` に
+   * 応答しない）ので、トークンが合っていれば `Origin` と `Host` は見ない。
    */
   fastify.addHook("onRequest", async (request, reply) => {
-    if (isLoopback(clientIp(request))) return;
+    if (
+      isLoopback(clientIp(request)) &&
+      isLoopbackHost(request.headers.host) &&
+      !hasForeignOrigin(request)
+    ) {
+      return;
+    }
     const expected = opts.token;
     const given = controlTokenHeader(request);
     if (!expected || given === null || !tokenMatches(given, expected)) {
@@ -249,7 +268,10 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
    * 返して状態は変えない。検査を通ったときだけ差し替えて状態ファイルへ書く。
    */
   fastify.post("/reset", async (request, reply) => {
-    const body = asRecord(request.body) ?? {};
+    // 本文を省略したときだけ `{}`（既定の初期化）と見なす。配列・null・文字列（`text/plain` の
+    // 本文）を「本文なし」と同じに扱うと、形の違う本文で黙って初期化してしまう（clock と同じ扱い）。
+    const body = request.body === undefined ? {} : asRecord(request.body);
+    if (!body) return reply.code(400).send({ error: "INVALID_BALANCES" });
     const current = fastify.store.state();
     let initialJpy = current.initialJpy;
     if (body.initialJpy !== undefined) {

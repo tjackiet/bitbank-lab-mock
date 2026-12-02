@@ -1129,6 +1129,204 @@ describe("/_control routes", () => {
  * `tests/routes/private-stream.test.ts`、溜め方そのものは `tests/stream/hub.test.ts` が見る。
  * ここでは HTTP の形（本文・ステータス・検証）を、hub に直接足した購読者で確かめる。
  */
+/**
+ * 同じ PC のブラウザで開いた外部のページは、TCP の接続元がループバックになる。接続元だけで
+ * 通すと、ページから `/_control/` を操作できる。`Origin` と `Host` で見分ける
+ * （`docs/fidelity.md` の「control のアクセス境界」節）。
+ */
+describe("/_control/ と、ブラウザから届くリクエスト", () => {
+  const FOREIGN = "http://attacker.invalid";
+
+  async function withControl(
+    token: string | undefined,
+    run: (ctx: Awaited<ReturnType<typeof buildControl>>) => Promise<void>,
+  ) {
+    const ctx = await buildControl(undefined, { token });
+    try {
+      await run(ctx);
+    } finally {
+      await ctx.fastify.close();
+    }
+  }
+
+  it("外部のページからの本文なしの POST /_control/reset は 403 で、状態を変えない", async () => {
+    await withControl(undefined, async ({ fastify, store }) => {
+      const before = store.state();
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/reset",
+        headers: { origin: FOREIGN },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({ error: "FORBIDDEN" });
+      expect(store.state()).toBe(before);
+    });
+  });
+
+  it.each([
+    ["POST", "/_control/reset"],
+    ["POST", "/_control/tick"],
+    ["POST", "/_control/clock"],
+    ["POST", "/_control/orders/1/fill"],
+    ["POST", "/_control/orders/1/reject"],
+    ["POST", "/_control/stream/hold"],
+    ["POST", "/_control/stream/release"],
+    ["POST", "/_control/stream/disconnect"],
+    ["POST", "/_control/stream/refuse"],
+    ["POST", "/_control/stream/accept"],
+    ["POST", "/_control/faults"],
+    ["GET", "/_control/state"],
+    ["GET", "/_control/stream/held"],
+    ["GET", "/_control/faults"],
+  ] as const)("外部のページからの %s %s は 403", async (method, url) => {
+    await withControl(undefined, async ({ fastify, store }) => {
+      const before = store.state();
+      const res = await fastify.inject({ method, url, headers: { origin: FOREIGN } });
+      expect(res.statusCode).toBe(403);
+      expect(store.state()).toBe(before);
+    });
+  });
+
+  it.each(["null", "", "http://localhost.attacker.invalid", `http://localhost:3000, ${FOREIGN}`])(
+    "外部のページと読めない Origin（%s）は 403",
+    async (origin) => {
+      await withControl(undefined, async ({ fastify }) => {
+        const res = await fastify.inject({
+          method: "GET",
+          url: "/_control/state",
+          headers: { origin },
+        });
+        expect(res.statusCode).toBe(403);
+      });
+    },
+  );
+
+  it.each(["http://localhost:3000", "http://127.0.0.1:5173", "http://[::1]:8080"])(
+    "手元のページ（Origin: %s）からは、トークンなしで通る",
+    async (origin) => {
+      await withControl(undefined, async ({ fastify }) => {
+        const res = await fastify.inject({
+          method: "GET",
+          url: "/_control/state",
+          headers: { origin },
+        });
+        expect(res.statusCode).toBe(200);
+      });
+    },
+  );
+
+  // DNS リバインディングでは、外部のドメイン名が 127.0.0.1 に解決される。ページから見て同じ
+  // オリジンになるので GET に Origin は付かないが、Host は外部のドメイン名のままになる。
+  it.each(["attacker.invalid", "attacker.invalid:14000", "localhost.attacker.invalid:14000"])(
+    "Host がループバックでない（%s）リクエストは、接続元がループバックでも 403",
+    async (host) => {
+      await withControl(undefined, async ({ fastify, store }) => {
+        const before = store.state();
+        const read = await fastify.inject({
+          method: "GET",
+          url: "/_control/state",
+          headers: { host },
+        });
+        expect(read.statusCode).toBe(403);
+        const write = await fastify.inject({
+          method: "POST",
+          url: "/_control/reset",
+          headers: { host },
+        });
+        expect(write.statusCode).toBe(403);
+        expect(store.state()).toBe(before);
+      });
+    },
+  );
+
+  it.each(["localhost:14000", "127.0.0.1:14000", "[::1]:14000"])(
+    "Host がループバック（%s）なら、トークンなしで通る",
+    async (host) => {
+      await withControl(undefined, async ({ fastify }) => {
+        const res = await fastify.inject({
+          method: "GET",
+          url: "/_control/state",
+          headers: { host },
+        });
+        expect(res.statusCode).toBe(200);
+      });
+    },
+  );
+
+  // トークンは外部のページには付けられない（独自ヘッダは事前確認が要り、OPTIONS には応答しない）。
+  // 別のホスト名で公開しているサーバをトークンで操作する使い方は、今までどおり通す。
+  it("トークンが合っていれば、Origin と Host は見ない", async () => {
+    await withControl("secret", async ({ fastify }) => {
+      const res = await fastify.inject({
+        method: "GET",
+        url: "/_control/state",
+        headers: { origin: FOREIGN, host: "mock.example:14000", "x-control-token": "secret" },
+      });
+      expect(res.statusCode).toBe(200);
+      const wrong = await fastify.inject({
+        method: "GET",
+        url: "/_control/state",
+        headers: { origin: FOREIGN, "x-control-token": "wrong!" },
+      });
+      expect(wrong.statusCode).toBe(403);
+    });
+  });
+
+  it("事前確認の OPTIONS には応答しない（独自ヘッダと JSON の本文をブラウザから送れない）", async () => {
+    await withControl(undefined, async ({ fastify }) => {
+      const res = await fastify.inject({
+        method: "OPTIONS",
+        url: "/_control/reset",
+        headers: {
+          origin: FOREIGN,
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type",
+        },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    });
+  });
+});
+
+describe("POST /_control/reset の本文の形", () => {
+  it.each([
+    ["text/plain の文字列", "text/plain", "reset=1"],
+    ["JSON の配列", "application/json", "[]"],
+    ["JSON の null", "application/json", "null"],
+    ["JSON の文字列", "application/json", '"x"'],
+  ])("%s は 400 INVALID_BALANCES で、状態を変えない", async (_name, contentType, payload) => {
+    const { fastify, store } = await buildControl();
+    try {
+      const before = store.state();
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/reset",
+        headers: { "content-type": contentType },
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({ error: "INVALID_BALANCES" });
+      expect(store.state()).toBe(before);
+    } finally {
+      await fastify.close();
+    }
+  });
+
+  it("本文なしと {} は、今までどおり既定の状態に初期化する", async () => {
+    const { fastify, store } = await buildControl();
+    try {
+      for (const payload of [undefined, {}]) {
+        const res = await fastify.inject({ method: "POST", url: "/_control/reset", payload });
+        expect(res.statusCode).toBe(200);
+        expect(store.state().orders).toEqual([]);
+      }
+    } finally {
+      await fastify.close();
+    }
+  });
+});
+
 describe("/_control/stream", () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
