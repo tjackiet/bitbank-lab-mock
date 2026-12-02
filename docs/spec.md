@@ -3,20 +3,20 @@
 bitbank-lab-mock が外からどう見えるかを 1 つにまとめた文書です。このモックを実験環境として使い、その上に自分たちのクライアントや中間層を載せる人に向けて書いています。
 
 - 位置づけと免責は [`README.md`](../README.md) にあります。bitbank 公式のテスト環境ではありません。
-- この文書は要約です。細則と本物の API との差分は [`fidelity.md`](fidelity.md) が正で、食い違ったときはそちらに従います。
+- この文書は要約です。細かい規則と実 API との差分は [`fidelity.md`](fidelity.md) にあり、食い違ったときはそちらに従います。
 - 操作の手順は [`operations.md`](operations.md)、[`control.md`](control.md)、[`private-stream.md`](private-stream.md) にあります。
 
 ## 1. 全体像
 
-1 プロセスのサーバが、1 つの口座の状態（注文・約定・仮想残高）を持ちます。口は 3 つで、どれも同じ状態を見ます。
+1 プロセスのサーバが、1 つの口座の状態（注文・約定・仮想残高）を管理します。外から使える API は 3 種類で、どれも同じ状態を扱います。
 
-| 口 | パス | 役割 | bitbank API との関係 |
+| API | パス | 役割 | bitbank API との関係 |
 | --- | --- | --- | --- |
 | 互換ルート | `/v1/user/...` | 発注・取消・照会 | Private REST API と同じパスと応答形 |
 | private stream | `/_stream/private` | 注文・約定・残高の変化の push | メッセージの形は同じ。配信は PubNub ではなく WebSocket |
-| control | `/_control/...` | 約定させる・時計を動かす・障害を起こす | 対応する口は無い |
+| control | `/_control/...` | 約定させる・時計を動かす・障害を起こす | 対応するものは無い |
 
-互換を主張する範囲は `btc_jpy` の指値です。それ以外は動きますが、本物と同じとは言っていません（[`plan-a-readiness.md`](plan-a-readiness.md)）。
+互換を主張する範囲は `btc_jpy` の指値です。それ以外は動きますが、実 API と同じ挙動は保証しません（[`plan-a-readiness.md`](plan-a-readiness.md)）。
 
 ## 2. 起動と動作モード
 
@@ -41,12 +41,12 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 - 口座は 1 つです。初期残高は 1,000,000 円で、他の資産は 0 です。`POST /_control/reset` の `initialJpy` と `balances` で変えられます。
 - 入出金はありません。残高が動くのは約定だけです。
-- 未約定の注文は残高を拘束します。買いは `価格 × 残量 × (1 + 手数料率)` 円、売りは残量ぶんの base 資産です。発注時に足りなければ `60001` で断ります。
+- 未約定の注文は残高を拘束します。買いは `価格 × 残量 × (1 + 手数料率)` 円、売りは残量ぶんの base 資産です。発注時に足りなければ `60001` を返します。
 - 拘束は約定・取消・拒否で残量に応じて外れます。
 
 ### 3.2 注文
 
-種別は現物の指値（`limit`）と成行（`market`）だけです。状態は公式と同じ 7 値です。
+種別は現物の指値（`limit`）と成行（`market`）だけです。状態は実 API と同じ 7 種類です。
 
 | 状態 | 意味 | 到達する経路 |
 | --- | --- | --- |
@@ -59,15 +59,15 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | `INACTIVE` | トリガー待ち | 到達しない（逆指値を実装しないため） |
 
 - 終端状態の注文は以後変わりません。
-- 注文訂正の口はありません。価格や数量を変えるには、取消と新規発注を組み合わせます。
+- 注文訂正のエンドポイントはありません。価格や数量を変えるには、取消と新規発注を組み合わせます。
 - `CANCELED_PARTIALLY_FILLED` の注文は、`executed_amount` と約定の記録を保持します。
 - `order_id` は 1 から増える整数です。`trade_id` は別の連番です。どちらも reset で 1 に戻ります。
-- 同時に持てる未約定注文は口座全体で 30 本までです。31 本目の発注は `60011` で断ります。
+- 同時に持てる未約定注文は口座全体で 30 本までです。31 本目の発注には `60011` を返します。
 
 ### 3.3 約定と手数料
 
 - 指値の約定価格は、足による約定では指値そのものです。control の fill では、指値より不利にならない価格を指定できます。
-- 手数料は単一の料率 0.12% で、買いも売りも quote 資産（円）で取ります。買いは約定代金に手数料を足して払い、売りは約定代金から手数料を引いて受け取ります。
+- 手数料は単一の料率 0.12% で、買いも売りも quote 資産（円）で取ります。買いは約定代金に手数料を加えて払い、売りは約定代金から手数料を引いて受け取ります。
 - `maker_taker` は、指値の約定を `maker`、成行の約定を `taker` と表示します。表示だけで、料率は変わりません。
 
 ### 3.4 不変量
@@ -85,7 +85,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ## 4. 約定の起こし方
 
-板は持ちません。指値は 1 分足で判定するか、control から注文を指定して約定させます。
+板はありません。指値は 1 分足で判定するか、control から注文を指定して約定させます。
 
 ### 4.1 manual モード
 
@@ -104,24 +104,24 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ### 4.3 成行注文
 
-モードによらず、発注の時点で公開 API の直近の終値を取り、その価格で全量約定させます。価格の上限はありません。終値が取れなければ `70001` で断り、注文は作りません。外部への通信が要るので、再現性が要る実験には向きません。
+モードによらず、発注の時点で公開 API の直近の終値を取り、その価格で全量約定させます。価格の上限はありません。終値が取れなければ `70001` を返し、注文は作りません。外部への通信が要るので、再現性が要る実験には向きません。
 
 細則: fidelity.md の [指値の約定価格](fidelity.md#指値の約定価格)、[成行注文の価格上限](fidelity.md#成行注文の価格上限)
 
 ## 5. 互換ルート
 
-### 5.1 共通の約束
+### 5.1 共通の仕様
 
 | 項目 | 挙動 |
 | --- | --- |
 | 応答の形 | 成功は `{"success":1,"data":{...}}`、失敗は `{"success":0,"data":{"code":番号}}` |
-| HTTP ステータス | 失敗も 200 で返す。例外は、壊れた JSON の本文（400、封筒ではない）と、注入した 429 / 5xx |
+| HTTP ステータス | 失敗も 200 で返す。例外は、JSON として読めない本文（400。応答は上の形にならない）と、注入した 429 / 5xx |
 | 未登録のパス | `/v1/user/` 配下は 200 と `20003`、それ以外は 404 と `10000` |
 | 本文 | `content-type: application/json` で送る |
 | 値の形 | 数量・価格・残高は固定桁の 10 進文字列、時刻はエポックミリ秒の数値、id は数値 |
 | 桁 | `btc_jpy` は数量 4 桁・価格 0 桁。残高は円が 4 桁、他の資産が 8 桁（切り捨て） |
-| ペア | 公式一覧の 62 ペアを受ける。桁を登録しているのは `btc_jpy` だけで、他は同じ桁を仮置きする。発注停止の 18 ペアへの発注は `70017` |
-| 認証 | 既定では検証しない。キーとシークレットを設定したときだけ、公式の 2 方式の署名を検証する |
+| ペア | API ドキュメントのペア一覧にある 62 ペアを受け付ける。桁を登録しているのは `btc_jpy` だけで、他は同じ桁を仮置きする。発注停止の 18 ペアへの発注は `70017` |
+| 認証 | 既定では検証しない。キーとシークレットを設定したときだけ、API ドキュメントにある 2 方式の署名を検証する |
 | レート制限 | 回数は数えない。429 は control から注入したときだけ返る |
 
 ### 5.2 エンドポイント
@@ -142,7 +142,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 - 注文: `order_id` / `pair` / `side` / `type` / `start_amount` / `remaining_amount` / `executed_amount` / `price`（指値だけ）/ `post_only`（指値だけ。常に `false`）/ `average_price` / `ordered_at` / `expire_at`（常に `null`）/ `canceled_at`（取消済みだけ）/ `user_cancelable` / `status`
 - 約定: `trade_id` / `order_id` / `pair` / `side` / `type` / `amount` / `price` / `maker_taker` / `fee_amount_base`（常に `"0"`）/ `fee_amount_quote` / `fee_occurred_amount_quote` / `executed_at`
-- 資産: `asset` / `free_amount` / `onhand_amount` / `locked_amount` / `amount_precision` / `withdrawing_amount`（常に 0）ほか、公式の表にあるフィールド。固定の 10 資産に、残高か拘束を持つ資産を足して返します。
+- 資産: `asset` / `free_amount` / `onhand_amount` / `locked_amount` / `amount_precision` / `withdrawing_amount`（常に 0）ほか、API ドキュメントの表にあるフィールド。固定の 10 資産に、残高か拘束を持つ資産を足して返します。
 
 信用取引と逆指値のフィールド（`position_side` / `trigger_price` など）は、キーごと出しません。
 
@@ -157,7 +157,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | 口座と制限 | 残高不足 `60001` / 同時未約定 30 本超 `60011` / 一括取消 30 件超 `40015` / 発注停止のペア `70017` |
 | その他 | 特定できない不正値 `20003` / 内部の失敗（状態を書き出せない、成行の価格が取れない）`70001` / 注入した 429 `10009` |
 
-数量や価格の桁が合わない値と、0 以下の値は、欠落ではなく不正な値として断ります。全 error code は網羅していません。
+数量や価格の桁が合わない値と、0 以下の値は、欠落ではなく不正な値のエラーになります。全 error code は網羅していません。
 
 細則: fidelity.md の [エラーコード](fidelity.md#エラーコード)、[パラメータの型強制](fidelity.md#パラメータの型強制)、[認証](fidelity.md#認証)、[レート制限](fidelity.md#レート制限)
 
@@ -167,7 +167,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 | `method` | 届くとき | 中身 |
 | --- | --- | --- |
-| `spot_order_new` | 注文が新しく現れた | 注文オブジェクトに `executed_at` と `is_just_triggered` を足したもの |
+| `spot_order_new` | 注文が新しく現れた | 注文オブジェクトに `executed_at` と `is_just_triggered` を加えたもの |
 | `spot_order` | 既にある注文が変わった（約定・取消・拒否） | 同上 |
 | `spot_trade` | 約定した | `trade_history` と同じ約定オブジェクト |
 | `asset_update` | 残高か拘束額が変わった | 変わった資産 1 つ |
@@ -178,14 +178,14 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 - 接続した時点の状態は送りません。接続してから REST で取り直してください。
 - HTTP の応答より先に届くことがあります。
 - 成行は `spot_order_new` が 1 通だけ、`FULLY_FILLED` で届きます。
-- `asset_update` のキーは既定で camelCase です。公式の表と例が食い違うので、`BITBANK_MOCK_STREAM_ASSET_KEYS=snake` で snake_case に切り替えられます。
+- `asset_update` のキーは既定で camelCase です。API ドキュメントの表と例が食い違っているので、`BITBANK_MOCK_STREAM_ASSET_KEYS=snake` で snake_case に切り替えられます。
 - `spot_order_invalidation` は送りません。
 
 細則: fidelity.md の [private stream](fidelity.md#private-stream) から始まる一連の節
 
 ## 7. control
 
-`BITBANK_MOCK_CONTROL=1` のときだけ使えます。応答は封筒ではなく素の JSON で、失敗は HTTP ステータス（400 / 403 / 404 / 409 / 503）で返します。ループバック以外からは `X-Control-Token` が要ります。経路ごとの詳細は [`control.md`](control.md) にあります。
+`BITBANK_MOCK_CONTROL=1` のときだけ使えます。応答は `success` / `data` の形ではない普通の JSON で、失敗は HTTP ステータス（400 / 403 / 404 / 409 / 503）で返します。ループバック以外からは `X-Control-Token` が要ります。経路ごとの詳細は [`control.md`](control.md) にあります。
 
 ### 7.1 状態の操作
 
@@ -209,7 +209,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | `GET /_control/stream/held` | 溜めたメッセージを番号付きで返す |
 | `POST /_control/stream/release` | `{order: [番号, ...]}` の順に送って保留を解く。同じ番号を 2 度書けば重複、書かなければ欠落 |
 | `POST /_control/stream/disconnect` | 接続をすべて close code `1001` で閉じる。状態は残る |
-| `POST /_control/stream/refuse` / `accept` | 新しい接続を 503 で断る状態にする / 戻す |
+| `POST /_control/stream/refuse` / `accept` | 新しい接続を 503 で拒否する状態にする / 戻す |
 
 ### 7.4 REST の障害
 
@@ -217,8 +217,8 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 | `kind` | 要求の処理 | 利用側に返るもの |
 | --- | --- | --- |
-| `rate_limit` | しない | HTTP 429 と封筒 `10009` |
-| `server_error` | しない | 5xx（本文は素の文字列） |
+| `rate_limit` | しない | HTTP 429 と `10009` |
+| `server_error` | しない | 5xx（本文は JSON でない文字列） |
 | `no_response` | する | 応答なしで接続が切れる |
 | `server_error_after_apply` | する | 5xx |
 
@@ -245,7 +245,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 - 状態が変わるたびに、全体を状態ファイル（既定は `~/.bitbank-mock/sessions/default/state.json`）へ原子的に書き出します。
 - 再起動すると、注文・約定・残高・採番・時計を引き継ぎます。
-- 書き出しに失敗すると、以後は状態を変える要求を断ります（互換ルートは `70001`、control は 503）。照会は通ります。復帰は再起動です。
+- 書き出しに失敗すると、以後は状態を変える要求をエラーにします（互換ルートは `70001`、control は 503）。照会は通ります。復帰は再起動です。
 - 同じ状態ファイルを 2 つのプロセスからは使えません。並列に流すときは `BITBANK_MOCK_STATE_PATH` を分けます。
 - 壊れた状態ファイルと、不変量を破る状態ファイルでは起動しません。自動では直しません。
 
@@ -281,15 +281,15 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 - API キーの権限、IP アドレスの制限、複数のキー
 - public REST API
 
-## 12. 本物との差と未確認の点
+## 12. 実 API との差と未確認の点
 
-公開ドキュメントに準拠した近似で、実 API を測って合わせた箇所と、推測で決めた箇所があります。どれがどちらかは fidelity.md が項目ごとに持っています。利用側の設計に効きやすいものを挙げます。
+公開ドキュメントに準拠した近似で、実 API を測って合わせた箇所と、推測で決めた箇所があります。どれがどちらかは fidelity.md に項目ごとに書いてあります。利用側の設計に効きやすいものを挙げます。
 
 - 約定は足が指値に触れたかで決まり、板の順番や数量は見ません。足による約定は常に残量全部で、部分約定は control からだけ起きます。
-- 手数料は単一の料率です。本物の maker / taker の料率やキャンペーンは反映しません。
+- 手数料は単一の料率です。実 API の maker / taker の料率やキャンペーンは反映しません。
 - `btc_jpy` 以外のペアの桁は仮置きです。
-- 内部の計算は倍精度の浮動小数点です。応答は固定桁の文字列ですが、整数の最小単位では持っていません。
-- private stream はモックからは順序どおり・重複なしで届きます。本物は順序を保証しません。
+- 内部の計算は倍精度の浮動小数点です。応答は固定桁の文字列ですが、整数の最小単位では保持していません。
+- private stream はモックからは順序どおり・重複なしで届きます。実 API は順序を保証しません。
 - `REJECTED` になる条件、成行の価格の扱い、認証の失敗に返す番号などは推測です。
 
 実 API に確かめたい点は、fidelity.md の「実 API への問い」に一覧があります。
