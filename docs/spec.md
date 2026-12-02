@@ -296,4 +296,4 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ## 13. 版
 
-`package.json` の `version` は現在の挙動を表しません。渡すとき・報告するときは commit SHA を使います（[`operations.md`](operations.md) の「どのリビジョンを渡すか」）。
+`package.json` の `version` は `0.1.0` のまま更新していません。渡すとき・報告するときは commit SHA を使います（[`operations.md`](operations.md) の「どのリビジョンを渡すか」）。

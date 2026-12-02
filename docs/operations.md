@@ -119,7 +119,7 @@ MCP_LAB_DIR=<bitbank-lab-mcp の checkout> node examples/scenario-mcp-lab.mjs
 
 - **渡すのは commit SHA です。** タグでもブランチ名でもありません（`v0.1.0` は現在の挙動と違い、`main` は動くので同じ名前が後から別の挙動を指します）
 - **SHA は渡すチェックアウトそのものから取ります**——`git rev-parse HEAD`。最新の `main` を渡すなら**先に `git fetch origin main` してから** `git rev-parse origin/main`（remote-tracking ref は fetch するまで古いままなので、そうしないと渡した SHA と手元の内容がずれます）
-- 受け取った側が同じ SHA を `git checkout` すれば、挙動と [`fidelity.md`](fidelity.md) の記述がそろいます（対応表が書き表すのは、いま読んでいるリビジョンの挙動です）
+- 受け取った側が同じ SHA を `git checkout` すれば、挙動と [`fidelity.md`](fidelity.md) の記述がそろいます
 - **`v0.1.0` から何が変わったか**は [`fidelity.md` の「v0.1.0 からの改訂」](fidelity.md#v010-からの改訂) に索引があります
 
 ## Plan A とは
