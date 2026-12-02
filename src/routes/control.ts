@@ -4,7 +4,7 @@ import { type Candle, isValidCandle, isValidCandleTimestamp } from "../engine/ca
 import { runTick } from "../engine/match.ts";
 import { fitsDigits, precisionOf } from "../engine/precision.ts";
 import { freshState, isActive, latestRecordMs, pairAssets, remainingOf } from "../engine/state.ts";
-import { fillOrder, rejectOrder } from "../engine/transitions.ts";
+import { fillOrder, MAX_QUANTITY, rejectOrder } from "../engine/transitions.ts";
 import type { FaultInjector } from "../server/faults.ts";
 import { formatOrder, formatTrade } from "./format.ts";
 import { asRecord } from "./params.ts";
@@ -244,8 +244,8 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
   }));
 
   /**
-   * 状態を初期化する。`initialJpy` は非負の有限数、`balances` は資産キーが
-   * `[a-z0-9]+` で値が非負の有限数のときだけ受け、外れたら 400 `INVALID_BALANCES` を
+   * 状態を初期化する。`initialJpy` は 0 以上で上限（`MAX_QUANTITY`）以下の数、`balances` は
+   * 資産キーが `[a-z0-9]+` で値が同じ範囲の数のときだけ受け、外れたら 400 `INVALID_BALANCES` を
    * 返して状態は変えない。検査を通ったときだけ差し替えて状態ファイルへ書く。
    */
   fastify.post("/reset", async (request, reply) => {
@@ -256,7 +256,8 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
       if (
         typeof body.initialJpy !== "number" ||
         !Number.isFinite(body.initialJpy) ||
-        body.initialJpy < 0
+        body.initialJpy < 0 ||
+        body.initialJpy > MAX_QUANTITY
       ) {
         return reply.code(400).send({ error: "INVALID_BALANCES" });
       }
@@ -276,7 +277,12 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
         if (!ASSET_KEY_RE.test(asset)) {
           return reply.code(400).send({ error: "INVALID_BALANCES" });
         }
-        if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
+        if (
+          typeof amount !== "number" ||
+          !Number.isFinite(amount) ||
+          amount < 0 ||
+          amount > MAX_QUANTITY
+        ) {
           return reply.code(400).send({ error: "INVALID_BALANCES" });
         }
         balances[asset] = amount;

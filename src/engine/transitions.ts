@@ -22,6 +22,20 @@ import type { Result } from "./types.ts";
  */
 const AMOUNT_EPS = 1e-12;
 
+/**
+ * 数量、価格、代金（数量 × 価格）と、`POST /_control/reset` で指定する残高の上限。
+ * 超える注文・約定・残高の指定は受け付けない。
+ *
+ * 上限が無いと、有限の入力からでも有限でない値ができる。数量 `1e200`・価格 `1e200` の
+ * 売りが約定すると代金が `Infinity` になり、残高が `NaN` になる。JSON は `NaN` を `null` と
+ * 書くので、その状態ファイルは次の起動で読めない。応答の文字列も `toFixed()` が `1e21` 以上を
+ * 指数表記にするので、固定桁でなくなる。
+ *
+ * 値は倍精度が整数を正確に表せる範囲（`2^53` ≒ `9.007e15`）の内側に置いた。bitbank API が
+ * 定める値ではなく、モックが決めた値である（`docs/fidelity.md` の「数量・価格の精度」節）。
+ */
+export const MAX_QUANTITY = 1e15;
+
 export const TransitionError = {
   ORDER_NOT_FOUND: "ORDER_NOT_FOUND",
   ORDER_NOT_ACTIVE: "ORDER_NOT_ACTIVE",
@@ -109,7 +123,7 @@ export function placeOrder(
 ): Result<TransitionOk> {
   const assets = pairAssets(input.pair);
   if (!assets) return fail(TransitionError.INVALID_PAIR);
-  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+  if (!Number.isFinite(input.amount) || input.amount <= 0 || input.amount > MAX_QUANTITY) {
     return fail(TransitionError.INVALID_AMOUNT);
   }
   // 飽和した採番からは注文を作らない（同じ id を 2 回配らないため）。指値・成行の
@@ -121,11 +135,18 @@ export function placeOrder(
   // 残高ガードの基準価格。指値は注文価格を、成行は約定に使う市場価格を見る。
   // 「有限かつ正」という条件は両者で同じで、欠けたときに返すコードだけが種別で変わる。
   const refPrice = isLimit ? input.price : marketPrice;
-  if (refPrice === undefined || !Number.isFinite(refPrice) || refPrice <= 0) {
+  if (
+    refPrice === undefined ||
+    !Number.isFinite(refPrice) ||
+    refPrice <= 0 ||
+    refPrice > MAX_QUANTITY
+  ) {
     return fail(
       isLimit ? TransitionError.LIMIT_PRICE_REQUIRED : TransitionError.MARKET_PRICE_REQUIRED,
     );
   }
+  // 数量も価格も上限以下で、代金だけが上限を超える注文。数量の不正として扱う。
+  if (refPrice * input.amount > MAX_QUANTITY) return fail(TransitionError.INVALID_AMOUNT);
   // 買いは quote を手数料込みの代金で、売りは base を数量でロックする（`computeLocked` と同じ式）。
   const lockedAsset = input.side === "buy" ? quote : base;
   const need = input.side === "buy" ? refPrice * input.amount * (1 + feeRate) : input.amount;
@@ -188,11 +209,16 @@ export function fillOrder(
   }
   const fully = remaining - amount <= AMOUNT_EPS;
   const fillAmount = fully ? remaining : amount;
-  if (!Number.isFinite(price) || price <= 0) return fail(TransitionError.INVALID_PRICE);
+  if (!Number.isFinite(price) || price <= 0 || price > MAX_QUANTITY) {
+    return fail(TransitionError.INVALID_PRICE);
+  }
   if (current.type === "limit" && current.price != null) {
     const worse = current.side === "buy" ? price > current.price : price < current.price;
     if (worse) return fail(TransitionError.INVALID_PRICE);
   }
+  // 発注の時点で代金は上限以下だが、売りは注文価格より高い価格で約定できるので、ここでも見る。
+  // 数量は注文の残量で決まっているので、価格の不正として扱う。
+  if (price * fillAmount > MAX_QUANTITY) return fail(TransitionError.INVALID_PRICE);
 
   const assets = pairAssets(current.pair);
   if (!assets) return fail(TransitionError.INVALID_PAIR);

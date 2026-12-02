@@ -525,3 +525,122 @@ describe("経路の分類", () => {
     expect(persistFailureMode({ BITBANK_MOCK_PERSIST_FAILURE: "ignore" })).toBe("ignore");
   });
 });
+
+/**
+ * 入口の検査（`preHandler`）を通った後、足の取得を待っている間に、別のリクエストの書き出しが
+ * 失敗して劣化状態になることがある。待っていた側は、劣化した後に状態を変えてはいけない
+ * （`docs/fidelity.md` の「状態の永続化」節）。
+ */
+describe("足の取得を待っている間に劣化したとき", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "bitbank-mock-degraded-await-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const T = Date.parse("2026-01-01T00:02:00.000Z");
+
+  const CASES = [
+    {
+      name: "成行の発注（価格の取得待ち）",
+      fillMode: "manual",
+      orders: [],
+      request: {
+        method: "POST",
+        url: "/v1/user/spot/order",
+        payload: { pair: "btc_jpy", amount: "0.001", side: "buy", type: "market" },
+      },
+    },
+    {
+      name: "照会からの約定の判定",
+      fillMode: "market",
+      orders: [buildOrder()],
+      request: { method: "GET", url: "/v1/user/assets" },
+    },
+    {
+      name: "指値の発注（約定の判定待ち）",
+      fillMode: "market",
+      orders: [buildOrder()],
+      request: {
+        method: "POST",
+        url: "/v1/user/spot/order",
+        payload: { pair: "btc_jpy", amount: "0.001", price: "100", side: "buy", type: "limit" },
+      },
+    },
+    {
+      name: "取消（約定の判定待ち）",
+      fillMode: "market",
+      orders: [buildOrder()],
+      request: {
+        method: "POST",
+        url: "/v1/user/spot/cancel_order",
+        payload: { pair: "btc_jpy", order_id: 1 },
+      },
+    },
+  ] as const;
+
+  it.each(CASES)(
+    "$name は状態を変えず、失敗の応答を返す",
+    async ({ fillMode, orders, request }) => {
+      // 状態ファイルのパスをディレクトリにして、書き出しを必ず失敗させる。
+      const path = join(dir, "state.json");
+      await mkdir(path);
+      let entered!: () => void;
+      let resume!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const store = new SessionStore(
+        buildState({
+          balances: { jpy: 100_000_000 },
+          orders: [...orders],
+          lastTickAt: iso(T - 2 * 60_000),
+        }),
+        {
+          path,
+          fillMode,
+          now: () => T,
+          fetchCandles: async () => {
+            entered();
+            await gate;
+            // 既存の買い注文（指値 5,000,000）が約定する足。
+            return { success: true, data: [candle(T - 60_000, 100, 100, 100, 100)] };
+          },
+        },
+      );
+      const fastify = await buildServer({ store, logger: false, controlEnabled: true });
+      try {
+        let atDegrade: PaperState | undefined;
+        const [res] = await Promise.all([
+          fastify.inject(request),
+          (async () => {
+            await waiting;
+            const failed = await fastify.inject({
+              method: "POST",
+              url: "/_control/clock",
+              payload: { advanceMs: 1 },
+            });
+            expect(failed.statusCode).toBe(503);
+            expect(store.isDegraded()).toBe(true);
+            atDegrade = structuredClone(store.state());
+            resume();
+          })(),
+        ]);
+        expect(store.state()).toEqual(atDegrade);
+        // 照会は劣化中も受け付けるので成功のまま。状態を変えるリクエストは 70001。
+        if (request.method === "GET") expect(res.json()).toMatchObject({ success: 1 });
+        else expect(res.json()).toEqual({ success: 0, data: { code: 70001 } });
+      } finally {
+        resume();
+        await fastify.close();
+      }
+    },
+  );
+});
