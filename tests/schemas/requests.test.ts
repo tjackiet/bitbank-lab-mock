@@ -192,6 +192,24 @@ describe("本文の数値（numStr）", () => {
     );
   });
 
+  /**
+   * 長い数字列の判定が、桁数の 2 乗の時間にならない。
+   *
+   * `\d+\.?\d*` のように 2 つの `\d` が同じ数字列を取り合う形だと、末尾で不一致になる入力の
+   * 判定が 2 乗になる（実測: 2 万桁で 220 ms、20 万桁なら 20 秒を超える）。同期の処理なので、
+   * その間ほかの要求が待たされる。上限は実測（1 ms 未満）から十分離して置く。
+   */
+  it("長い数字列でも判定が詰まらない", () => {
+    const digits = "1".repeat(200_000);
+    const started = performance.now();
+    for (const v of [`${digits}x`, `${digits}.${digits}x`, `1e${digits}x`]) {
+      expect(CreateOrderRequestSchema.safeParse({ ...base, amount: v, price: v }).success).toBe(
+        false,
+      );
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   // 成行に `price: null` / `price: ""` を添える形は改訂前から通っていた（`price` は使わない）。
   // 指値ではこの 2 つは欠落としてルートが先に `30012` で断るので、スキーマには届かない。
   it.each([
