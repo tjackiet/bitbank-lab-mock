@@ -266,7 +266,7 @@ describe("劣化モード（persist に失敗した後）", () => {
   /**
    * private stream の切断の 3 つも状態ファイルに書かないので劣化中も通す。劣化の前に refuse した
    * stream を accept で戻せないと、劣化中も通す読み取りの `GET /_stream/private` が、復帰の手順
-   * （再起動）まで 503 のまま残る（`docs/plan-lab-mock.md` 18.2 の決定 35）。
+   * （再起動）まで 503 のまま残る。
    */
   it("劣化中も disconnect / refuse / accept は通る", async () => {
     const { fastify, store, close } = await buildDegradable();
@@ -399,7 +399,7 @@ describe("劣化モード（persist に失敗した後）", () => {
 
       // preHandler では素通りし、persist が失敗したので preSerialization で差し替わる。
       expect(res.json()).toEqual({ success: 0, data: { code: 70001 } });
-      // 巻き戻さない（合流した書き込みの巻き戻しは安全でない。10.5 の「採らなかった案」）。
+      // 巻き戻さない（合流した書き込みの巻き戻しは安全でない）。
       // 断られた注文はメモリに残り、読み取りから見つけられる。
       expect(store.state().orders).toHaveLength(3);
       const active = await fastify.inject({

@@ -43,7 +43,7 @@ export const ErrorCode = {
    * `docs/fidelity.md` の「レート制限」節）。
    *
    * **モックが返すのは `/_control/faults` で `rate_limit` を注入したときだけ**で、回数を数える
-   * レート制限は持たない（`docs/plan-lab-mock.md` 18.2 の決定 32）。返す経路は
+   * レート制限は持たない。返す経路は
    * `src/server/faults.ts` の 1 か所で、HTTP ステータスを 429 にするのもそこである（`err()` は
    * ステータスに触らない）。
    */

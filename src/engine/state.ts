@@ -18,7 +18,7 @@ type StatusKind = "pending" | "active" | "terminal";
 /**
  * どの状態がどの分類かを 1 か所で持つ。
  *
- * - `pending`: まだ板に出ていない（`INACTIVE`。逆指値の待機で、Plan A では到達しない）
+ * - `pending`: まだ板に出ていない（`INACTIVE`。逆指値の待機で、このモックでは到達しない）
  * - `active`: 板にあり、約定・取消・拒否の対象になる。残高を拘束するのもこの分類だけ
  * - `terminal`: 以後の遷移で変化しない（不変量 4）
  *
@@ -116,11 +116,9 @@ export const DEFAULT_TAKER_FEE_RATE = 0.0012;
  * **`SessionStore.now()`（状態に記録する時刻の出どころ）へは寄せず、実時刻のまま残す。**
  * 呼び出し元は 2 つで、どちらも実時刻が正しい。
  *
- * - `freshState()`: reset で時計は実時刻に戻る（`docs/plan-lab-mock.md` 17.2 の決定 25）。
+ * - `freshState()`: reset で時計は実時刻に戻る。
  *   状態ファイルが無いときの初期状態も同じく実時刻から始める
  * - 書き出し失敗の記録時刻（`SessionStore` の `persistHealth()` の `lastError.at`）: 診断用
- *
- * 17.3 は `nowIso()` も一本化の対象に挙げていたが、決定 25 に合わせてここは残した。
  */
 export function nowIso(): string {
   return new Date(Date.now()).toISOString();
@@ -282,7 +280,7 @@ export function availableOf(
  * 状態が持つ「記録」の時刻の最大（エポックミリ秒）。記録が 1 つも無ければ `null`。
  *
  * **「記録」とみなすのは、注文の `orderedAt` / `canceledAt` と、約定（trade）の `executedAt`
- * だけ**である（`docs/plan-lab-mock.md` 17.2 の決定 28）。`updatedAt` と `lastTickAt` は含めない。
+ * だけ**である。`updatedAt` と `lastTickAt` は含めない。
  * 注文の約定時刻（private stream の `executed_at`）は `OrderRecord` には無く trade から作るので、
  * 約定の側で数える。
  *

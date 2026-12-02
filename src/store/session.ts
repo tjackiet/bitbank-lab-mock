@@ -110,7 +110,7 @@ function isNotOlderThan(ms: number, recorded: string | null): boolean {
  * **`prev` と `next` は差し替えの直前と直後の状態そのもの**で、途中を畳んでいない。
  * 状態を変える経路はどれも `SessionStore` の中の 1 か所（`setState()`）を通るので、
  * 購読者は経路ごとの戻り値を知らなくても「何が変わったか」を 2 つの状態の差から読める。
- * private stream（`src/stream/`）はこれを使う（`docs/plan-lab-mock.md` 16 節）。
+ * private stream（`src/stream/`）はこれを使う。
  *
  * - `update`: 遷移関数を通った変化（`commit()` と `tick()`）と、テストが使う `replace()`
  * - `reset`: 状態を丸ごと差し替えた（`POST /_control/reset`）。注文も約定も採番も捨てて
@@ -147,7 +147,7 @@ export type SessionStoreOptions = {
    * `lastTickAt` を仮想時計として読む（`SessionStore.now()`）。
    *
    * **`fillMode` と違って環境変数からは読まない。** 仮想時計は「control 有効かつ manual」の
-   * ときだけ使える決まりで（`docs/plan-lab-mock.md` 17.2 の決定 24）、その組み合わせを見て
+   * ときだけ使える決まりで、その組み合わせを見て
    * 起動を断るのは `src/index.ts`（`virtualClockConflicts()`）である。store が env から勝手に
    * 拾うと、検査を通っていない経路（テストや別の組み立て）で黙って有効になる。
    */
@@ -203,13 +203,12 @@ export class SessionStore {
   }
 
   /**
-   * いまの時刻（エポックミリ秒）。**状態に記録する時刻の出どころはここ 1 か所に寄せる**
-   * （`docs/plan-lab-mock.md` 17.3 の PR C1）。
+   * いまの時刻（エポックミリ秒）。**状態に記録する時刻の出どころはここ 1 か所に寄せる**。
    *
    * - 実時刻モード（既定）: 実時刻の時計（`SessionStoreOptions.now`）
-   * - 仮想時計（`clockMode: "virtual"`）: 状態の `lastTickAt`（17.2 の決定 25）。**自分では
+   * - 仮想時計（`clockMode: "virtual"`）: 状態の `lastTickAt`。**自分では
    *   進まない**——動くのは `POST /_control/clock` と `POST /_control/tick` だけで、
-   *   `POST /_control/reset` で実時刻に戻る（決定 26）。状態ファイルに残るので再起動しても続く
+   *   `POST /_control/reset` で実時刻に戻る。状態ファイルに残るので再起動しても続く
    *
    * ここから読むもの:
    *
@@ -227,7 +226,7 @@ export class SessionStore {
    * - `getLatestPrice()` の窓（成行の価格）。仮想時計を実時刻より先へ進めても足が取れるよう、
    *   実時刻の窓で取る（`docs/fidelity.md` の「仮想時計」節）
    * - `freshState()` の時刻（状態ファイルが無いときと `POST /_control/reset`）。reset で時計は
-   *   実時刻に戻る（`docs/plan-lab-mock.md` 17.2 の決定 25）
+   *   実時刻に戻る
    * - 書き出し失敗の記録時刻（`persistHealth()` の `lastError.at`）。診断用なので実時刻が正しい
    *
    * `src/routes/` が `Date.now()` / `new Date()` を直に呼ばないことは
@@ -252,11 +251,9 @@ export class SessionStore {
    * fill / tick / clock）、`reset()`（`POST /_control/reset`）、`tick()`（market モードの
    * 約定と時計の前進）。経路ごとに通知を足す形にしないのは `commit()` と同じ理屈で、
    * 新しい経路が通知を書き忘れても**黙って抜ける**ことが無いようにするためである
-   * （`docs/plan-lab-mock.md` 14.1 の (3) が、経路ごとの戻り値では一括取消と `tick()` の
-   * 個々の変化を復元できないことを記録している）。
+   * （経路ごとの戻り値では、一括取消と `tick()` の個々の変化を復元できない）。
    *
-   * 通知は**メモリへ反映した直後**に同期で行う。書き出し（`persist()`）の成否を待たない
-   * （`docs/plan-lab-mock.md` 16 節の決定 14）。
+   * 通知は**メモリへ反映した直後**に同期で行う。書き出し（`persist()`）の成否を待たない。
    */
   onStateChange(listener: StateListener): () => void {
     this.stateListeners.add(listener);
@@ -400,7 +397,7 @@ export class SessionStore {
    * 判定に使うのは `lastError`（**成功しても消さない**）であって連続失敗数ではない。
    * 一度でも書けなかったなら、そこから先の注文は状態ファイルと食い違い得るので、
    * その実験は続けさせない。**復帰手段は用意していない**（ディスクを直す →
-   * `GET /_control/state` でシナリオを読み出す → 再起動。`docs/plan-lab-mock.md` 10.5）。
+   * `GET /_control/state` でシナリオを読み出す → 再起動）。
    *
    * `BITBANK_MOCK_PERSIST_FAILURE=ignore` なら常に偽（v0.1.0 の挙動）。
    */

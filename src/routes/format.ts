@@ -34,7 +34,7 @@ const DEFAULT_ASSET_AMOUNT_PRECISION = 8;
 /** 公式の資産応答が jpy だけ形を変えるフィールドがあるため、判定に使う。 */
 const JPY = "jpy";
 
-/** 代用掛け目。Plan A は信用取引を実装しないので 0 固定。 */
+/** 代用掛け目。信用取引を実装しないので 0 固定。 */
 const COLLATERAL_RATIO = "0";
 
 /**
@@ -122,7 +122,7 @@ export function formatOrder(o: OrderRecord): OrderShape {
     status: o.status,
   };
   // 公式は price と post_only の出現条件を別に定める。price は type = limit / stop_limit、
-  // post_only は type = limit。stop_limit は Plan A で未実装なので limit だけを見る。
+  // post_only は type = limit。stop_limit は未実装なので limit だけを見る。
   if (o.type === "limit" && o.price != null) {
     shape.price = formatPrice(o.pair, o.price);
   }
@@ -230,7 +230,7 @@ export type WithdrawalFeeShape =
   | { min: string; max: string }
   | { under: string; over: string; threshold: string };
 
-/** `network_list` の要素。Plan A はネットワークを模さないので一覧は常に空。 */
+/** `network_list` の要素。ネットワークを模さないので一覧は常に空。 */
 export type NetworkShape = {
   asset: string;
   network: string;
@@ -380,7 +380,7 @@ function assetPrecision(asset: string): number {
 }
 
 /**
- * 出金手数料。Plan A は出金を実装しないので値は全て 0 で、形だけ公式に合わせる。
+ * 出金手数料。出金を実装しないので値は全て 0 で、形だけ公式に合わせる。
  * 桁は同じ応答で宣言する amount_precision に揃え、他の金額と表記を統一する。
  */
 function withdrawalFee(asset: string, digits: number): WithdrawalFeeShape {

@@ -16,8 +16,8 @@ import { buildOrder, buildState } from "../engine/helpers.ts";
 import { connectStream, stubFetchCandles } from "../routes/helpers.ts";
 
 /**
- * REST の障害注入（`src/server/faults.ts`。`docs/plan-lab-mock.md` 18.2 の決定 29〜34・36、
- * 挙動の正は `docs/fidelity.md` の「REST の障害注入」節）。
+ * REST の障害注入（`src/server/faults.ts`。挙動の正は `docs/fidelity.md` の
+ * 「REST の障害注入」節）。
  *
  * `/_control/faults` の口の形（応答・400・403・404）は `tests/routes/control.test.ts` が見る。
  * ここは**故障が当たったときに互換ルートがどう振る舞うか**を見る。
@@ -182,7 +182,7 @@ describe("REST の障害注入", () => {
     const res = await placeOrder(fastify);
     expect(res.statusCode).toBe(502);
     expect(res.headers["content-type"]).toBe("text/plain; charset=utf-8");
-    // 状態を変えない 5xx と同じ形（決定 30）。応答からはどちらか区別できない。
+    // 状態を変えない 5xx と同じ形。応答からはどちらか区別できない。
     expect(res.body).toBe("Bad Gateway");
 
     expect(store.state().orders).toHaveLength(1);
@@ -196,7 +196,7 @@ describe("REST の障害注入", () => {
     stream.ws.terminate();
   });
 
-  // --- 当て方（決定 29・31） ---
+  // --- 当て方 ---
 
   it("同じ（メソッド, パス）の登録は、登録した順に使い切る", async () => {
     const { fastify, store } = await build();
@@ -337,7 +337,7 @@ describe("REST の障害注入", () => {
     expect(await rawRequest(port, "GET", "/v1/user/assets")).toMatchObject({ status: 200 });
   });
 
-  // 決定 36: 保留との間に特例は無い。応答不明にした変化のメッセージも溜まる。
+  // 保留との間に特例は無い。応答不明にした変化のメッセージも溜まる。
   it("保留中の no_response は、その変化のメッセージを溜める（release で届く）", async () => {
     const { fastify, store } = await build();
     await register(fastify, { method: "POST", path: "/v1/user/spot/order", kind: "no_response" });
@@ -360,7 +360,7 @@ describe("REST の障害注入", () => {
     stream.ws.terminate();
   });
 
-  // --- 劣化中（決定 34）: 故障を先に当て、回数も減らす ---
+  // --- 劣化中: 故障を先に当て、回数も減らす ---
 
   /** 書き出しが必ず失敗する（状態ファイルのパスがディレクトリの）サーバ。 */
   async function buildDegraded(): Promise<Built> {

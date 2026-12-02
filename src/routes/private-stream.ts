@@ -16,7 +16,7 @@ export type PrivateStreamRouteOptions = {
  * メッセージ（`{ "message": { "method", "params" } }`）で 1 フレームずつ届く。
  *
  * **PubNub を模していない。** 利用側に要るのはメッセージの中身の互換であって、PubNub の
- * プロトコルではない、という判断による（`docs/plan-lab-mock.md` 3.4、2026-09-11 に決定）。
+ * プロトコルではない、という判断による。
  * `GET /v1/user/subscribe` が返すチャンネル名とトークンは、ここでは見ない。
  *
  * - **接続した時点の状態は送らない。** 公式の PubNub も購読前の変化は届けないので、利用側は

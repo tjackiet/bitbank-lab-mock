@@ -424,8 +424,7 @@ describe("SessionStore.now", () => {
 });
 
 /**
- * 仮想時計（`clockMode: "virtual"`）。`now()` は状態の `lastTickAt` を読み、自分では進まない
- * （`docs/plan-lab-mock.md` 17.2 の決定 25・26）。
+ * 仮想時計（`clockMode: "virtual"`）。`now()` は状態の `lastTickAt` を読み、自分では進まない。
  */
 describe("SessionStore の仮想時計", () => {
   it("既定は実時刻（env からは読まない）", () => {

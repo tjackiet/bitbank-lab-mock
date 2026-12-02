@@ -5,10 +5,10 @@ import type { SessionStore, StateChange } from "../store/session.ts";
 import { type PrivateStreamMessage, stateChangeMessages } from "./events.ts";
 
 /**
- * 作ったメッセージを送る前に通す関数。**Plan A では恒等写像（`passThrough`）**で、
+ * 作ったメッセージを送る前に通す関数。**既定は恒等写像（`passThrough`）**で、
  * 1 回の状態の差し替えで作った列をそのまま返す。
  *
- * 置いてあるのは障害注入の差し込み口としてである（`docs/plan-lab-mock.md` 3.4）。
+ * 置いてあるのは障害注入の差し込み口としてである。
  * 公式は private stream の順序も重複の無さも保証していないので、利用側はそれに耐える必要が
  * ある。重複・順序入替・欠落を起こす関数をここへ渡せば、状態とイベントを作る側
  * （`src/stream/events.ts`）に手を入れずに再現できる。
@@ -47,8 +47,7 @@ export const RESET_CLOSE_CODE = 1012;
 export const RESET_CLOSE_REASON = "state reset by /_control/reset";
 
 /**
- * `/_control/stream/disconnect` で接続を閉じるコード。**1001（Going Away）**を使う
- * （`docs/plan-lab-mock.md` 18.2 の決定 35）。
+ * `/_control/stream/disconnect` で接続を閉じるコード。**1001（Going Away）**を使う。
  *
  * 公式の配信は PubNub で、close code は利用側の本番の経路に現れない。効くのはモック向けの
  * 接続層だけなので、本物らしさより他の切れ方と区別できることを優先した——`1009`（大きすぎる
@@ -134,9 +133,9 @@ type HoldBuffer = {
  * private stream の配信元。`SessionStore` の状態の差し替えを購読し、差からメッセージを作って
  * 接続中の全員へ送る。
  *
- * **送るのはメモリへ反映した直後**で、書き出しの成否も HTTP 応答も待たない
- * （`docs/plan-lab-mock.md` 16 節の決定 14）。そのため、発注の応答より先に `spot_order_new` が
- * 届くことがあり、書き出しに失敗して `70001` を返した要求のイベントも流れる。
+ * **送るのはメモリへ反映した直後**で、書き出しの成否も HTTP 応答も待たない。
+ * そのため、発注の応答より先に `spot_order_new` が届くことがあり、書き出しに失敗して `70001` を
+ * 返した要求のイベントも流れる。
  *
  * 購読者がいないときは何も作らない（stream を使わない利用者に整形の費用を払わせない）。
  * **ただし保留中は購読者が 0 人でも作って溜める**——利用側が止まっている間に起きた変化を、
@@ -308,7 +307,7 @@ export class PrivateStreamHub {
     if (change.kind === "reset") {
       // reset の前の注文のメッセージを、id を 1 から配り直した後に届けない（接続を閉じる
       // 理由と同じ）。保留も解き、受け付ける状態にも戻すので、前の実験で解き忘れていても
-      // シナリオの冒頭の reset で戻る（`docs/plan-lab-mock.md` 17.2 の決定 21 と 18.2 の決定 35）。
+      // シナリオの冒頭の reset で戻る。
       this.buffer = null;
       this.accepting = true;
       this.closeAll(RESET_CLOSE_CODE, RESET_CLOSE_REASON);

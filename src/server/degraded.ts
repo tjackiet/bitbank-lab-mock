@@ -12,7 +12,7 @@ export type PersistFailureMode = "degrade" | "ignore";
  * 劣化中も通す読み取り経路（`<METHOD> <ルートの url>`）。
  *
  * **`POST /v1/user/spot/orders_info` が読み取りである点に注意。** メソッドで機械的に
- * 判定すると、注文状態の照合の主経路（`docs/plan-lab-mock.md` の R1）を劣化中に殺す。
+ * 判定すると、注文状態の照合の主経路を劣化中に殺す。
  *
  * `HEAD` は Fastify が `GET` から自動登録するので、判定では `GET` と同じに扱う。
  *
@@ -65,12 +65,12 @@ export const MUTATING_ROUTES: ReadonlySet<string> = new Set([
  *   直す → 読み出す → 再起動）で消えるので、断るとその回の stream の実験を回収できない。劣化中は
  *   状態が動かないので、新しく溜まるものは無い
  * - **REST の障害注入**（`src/server/faults.ts` の `FaultInjector`）の 4 つ。劣化中に通すのは、
- *   劣化の前に登録した故障を見て取り消せるようにするため（`docs/plan-lab-mock.md` 18.2 の決定 34）。
+ *   劣化の前に登録した故障を見て取り消せるようにするため。
  *   断ると、読み取りの口に登録した故障が劣化中の照合に当たり続ける
  * - **private stream の切断**（`PrivateStreamHub` の `disconnectAll()` / `refuse()` / `accept()`）の
- *   3 つ。劣化中に通すのは、劣化の前に refuse した stream を accept で戻せるようにするため
- *   （`docs/plan-lab-mock.md` 18.2 の決定 35）。断ると、劣化中も通す読み取りの `GET /_stream/private`
- *   が、復帰の手順（再起動）まで 503 のまま残る
+ *   3 つ。劣化中に通すのは、劣化の前に refuse した stream を accept で戻せるようにするため。
+ *   断ると、劣化中も通す読み取りの `GET /_stream/private` が、復帰の手順（再起動）まで
+ *   503 のまま残る
  *
  * 載せてよいのは `/_control/` の経路だけ（`tests/server/degraded.test.ts` が見る）。
  */

@@ -46,7 +46,7 @@ export type StateChangeMessageOptions = {
  *
  * **遷移関数の戻り値ではなく、2 つの状態の差から作る。** 状態を変える経路には、戻り値から
  * 個々の変化を復元できないものがある（一括取消は n 件を畳んで 1 回だけ `commit()` し、
- * `SessionStore.tick()` は `commit()` を通らない。`docs/plan-lab-mock.md` 14.1 の (3)）。
+ * `SessionStore.tick()` は `commit()` を通らない）。
  * 差から作れば、経路が何であっても**状態に現れた変化だけが、漏れなく**流れる。
  *
  * 並べ方は**注文 → 約定 → 資産**で固定する。1 回の差し替えの中ではこの順に送るが、
