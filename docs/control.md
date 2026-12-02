@@ -31,7 +31,7 @@
 
 接続元の判定には TCP の接続元アドレスだけを使い、`X-Forwarded-For` は見ません（Fastify の `trustProxy` の設定には左右されません。ただし判定を `request.ip` に変えると、`trustProxy` を有効にしたときにヘッダの詐称で回避できるようになります）。`X-Control-Token` はヘッダ行がちょうど 1 本のときだけ受け付けます。
 
-状態ファイルへの書き出しに失敗した後は、状態を変える操作（`fill` / `reject` / `tick` / `clock` / `reset`）が 503 `PERSIST_DEGRADED` になります（`GET /_control/state` と、状態ファイルに書かない `stream/hold` / `stream/held` / `stream/release` / `stream/disconnect` / `stream/refuse` / `stream/accept` / `faults` は通ります。[`operations.md`](operations.md) の「書き出しに失敗したとき」節）。
+状態ファイルへの書き出しに失敗した後は、状態を変える操作（`fill` / `reject` / `tick` / `clock` / `reset`）が 503 `PERSIST_DEGRADED` になります。これは既定の `BITBANK_MOCK_PERSIST_FAILURE=degrade` の挙動で、`ignore` では 503 にしません（`GET /_control/state` と、状態ファイルに書かない `stream/hold` / `stream/held` / `stream/release` / `stream/disconnect` / `stream/refuse` / `stream/accept` / `faults` は通ります。[`operations.md`](operations.md) の「書き出しに失敗したとき」節）。
 
 認証ヘッダの検証を有効にしていても、`/_control/` は検証しません。
 
@@ -47,7 +47,7 @@ curl -s localhost:14000/_control/stream/held          # messages[].seq と messa
 curl -s -X POST localhost:14000/_control/stream/release -H 'content-type: application/json' -d '{"order":[5,1]}'
 ```
 
-接続が 1 本も無いときに、送るメッセージが 1 通以上ある release は 409 `NO_STREAM_CLIENTS` を返します。溜めたものが誰にも届かずに消えるのを防ぐためで、保留も溜めたものも残ります。溜めたものを捨てたいときは `{"order":[]}` で release してください。送るメッセージが無いので、接続が無くても成功し、保留を解除します（上限を超えた後は除きます。次の段落）。
+接続が 1 本も無いときに、送るメッセージが 1 通以上ある release は 409 `NO_STREAM_CLIENTS` を返します。溜めたものが誰にも届かずに消えるのを防ぐためで、保留も溜めたものも残ります。溜めたものを捨てたいときは `{"order":[]}` で release してください。送るメッセージが無いので、接続が無くても成功し、保留を解除します。ただし、溜めた数が上限を超えた後は、どの release も 409 `STREAM_HOLD_OVERFLOWED` になります（次の段落）。
 
 溜められるのは 10,000 通までです。超えた後の変化は溜めずに、`overflowed` と `dropped`（捨てた通数）を記録し、以後の release は 409 を返します（発注などの状態を変えるリクエストはエラーにしません）。この状態から戻すには `POST /_control/reset` を使います。溜めたものはメモリにだけあり、再起動で消えます。
 
