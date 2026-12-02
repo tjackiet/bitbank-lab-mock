@@ -75,7 +75,7 @@ export const OFFICIAL_ORDER_CONDITIONAL_FIELDS: Record<string, FieldCheck> = {
 
 /**
  * 公式の応答表にはあるが、本モックが機能自体を実装しないので常に出さないフィールド。
- * 省略は欠陥ではない（README の「非目標（Plan A）」）。テストは「出ていないこと」を固定する。
+ * 省略は欠陥ではない（README の「できないこと」）。テストは「出ていないこと」を固定する。
  *
  * ```
  * position_side | string | undefined | `long` or `short`(only for margin trading)
