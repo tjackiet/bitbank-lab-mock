@@ -47,7 +47,7 @@ curl -s localhost:14000/_control/stream/held          # messages[].seq と messa
 curl -s -X POST localhost:14000/_control/stream/release -H 'content-type: application/json' -d '{"order":[5,1]}'
 ```
 
-接続が 1 本も無いときに、送るメッセージが 1 通以上ある release は 409 `NO_STREAM_CLIENTS` を返します。溜めたものが誰にも届かずに消えるのを防ぐためで、保留も溜めたものも残ります。溜めたものを捨てたいときは `{"order":[]}` で release してください。送るメッセージが無いので、接続が無くても成功し、保留を解除します。
+接続が 1 本も無いときに、送るメッセージが 1 通以上ある release は 409 `NO_STREAM_CLIENTS` を返します。溜めたものが誰にも届かずに消えるのを防ぐためで、保留も溜めたものも残ります。溜めたものを捨てたいときは `{"order":[]}` で release してください。送るメッセージが無いので、接続が無くても成功し、保留を解除します（上限を超えた後は除きます。次の段落）。
 
 溜められるのは 10,000 通までです。超えた後の変化は溜めずに、`overflowed` と `dropped`（捨てた通数）を記録し、以後の release は 409 を返します（発注などの状態を変えるリクエストはエラーにしません）。この状態から戻すには `POST /_control/reset` を使います。溜めたものはメモリにだけあり、再起動で消えます。
 
