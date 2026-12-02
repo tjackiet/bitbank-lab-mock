@@ -265,7 +265,7 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
   /**
    * 状態を初期化する。`initialJpy` は非負の有限数、`balances` は資産キーが
    * `[a-z0-9]+` で値が非負の有限数のときだけ受け、外れたら 400 `INVALID_BALANCES` を
-   * 返して状態は変えない。本文が JSON の object でないときも同じ。検査を通ったときだけ差し替えて状態ファイルへ書く。
+   * 返して状態は変えない。検査を通ったときだけ差し替えて状態ファイルへ書く。
    */
   fastify.post("/reset", async (request, reply) => {
     // 本文を省略したときだけ `{}`（既定の初期化）と見なす。配列・null・文字列（`text/plain` の

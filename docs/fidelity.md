@@ -921,9 +921,9 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 `POST /_control/reset`
 
+- 本文は省略するか、JSON の object で送る。配列、`null`、文字列（`content-type: text/plain` の本文を含む）は受け付けない
 - `balances` のキーは、互換ルートの資産名と同じ文字（`[a-z0-9]+`）だけを受け付ける
 - `balances` の値と `initialJpy` は、0 以上の有限の数値を受け付ける。`0` は受け付ける（残高 0 から始めて、発注が残高不足になることを確かめられるようにするため）
-- 本文は省略するか、JSON の object で送る。配列、`null`、文字列（`content-type: text/plain` の本文を含む）は受け付けない
 - どれかに合わなければ 400 `INVALID_BALANCES`
 
 - **根拠**: 本モック固有。約定量が発注量を超えないという不変量 1 を守るための検査を含む
