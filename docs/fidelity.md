@@ -207,6 +207,7 @@ private stream の `spot_order` は、内容が `spot_order_new` と同じだと
 - 成行注文で、約定に使う直近の終値が上限を超えるときは `70001` を返す
 - `POST /_control/orders/:order_id/fill` の `price` が上限を超えるとき、代金が上限を超えるときは 400 `INVALID_PRICE` を返す
 - `POST /_control/reset` の `balances` の値と `initialJpy` が上限を超えるときは 400 `INVALID_BALANCES` を返す
+- 状態ファイルから読み込んだ値は、この上限を検査しない。上限を超える値を手で書いた状態ファイルでは、応答が指数表記になることや、その注文の約定が失敗することがある
 - どの場合も、その発注・約定・初期化は反映しない。発注では、エラーを返す前に market モードの約定の判定が済んでいて、既存の注文の約定と時計の前進が残ることがある
 
 上限を置くのは、有限の入力から有限でない値ができるのを防ぐためである。上限が無いと、数量 `1e200`・価格 `1e200` の売りが約定したときに代金が `Infinity`、残高が `NaN` になる。応答の文字列も、`1e21` 以上では固定桁でなく指数表記（`"1e+21"`）になる。`1e15` は、倍精度が整数を正確に表せる範囲（約 `9.007e15`）の内側に置いた値である。
@@ -499,6 +500,7 @@ API ドキュメントのペア一覧（62 ペア）に無いペアには、照�
 - `since` / `end` は `executed_at` と比べるミリ秒の時刻で、境界の値を含む
 - `order` は `asc` か `desc` で、既定は `desc`（新しい順）
 - `count` は最大 1000 で、超えた値はエラーにせず 1000 として扱う。`count` を省くと全件を返す
+- `order_id` は、約定の注文 id と文字列として比べるだけで、数字として読めるかは検査しない。`?order_id=abc` はエラーにせず、空の `trades` を返す。照会と取消の `order_id` とは扱いが違う（「パラメータの型強制」節）。空文字と、同じ名前で 2 つ以上送った値には `20003` を返す
 - 結果は約定を作った順（`desc` はその逆順）に並ぶ。時刻では並べ替えないので、`executed_at` が同じ約定は `asc` なら id の順、`desc` なら id の逆順になる（「仮想時計」節）
 
 - **根拠**: API ドキュメント（REST API）の Fetch trade history。パラメータ表に `count | number | NO | take limit (up to 1000)` とある。Fetch active orders の同じ欄は `take limit` だけで、上限が無い
@@ -506,6 +508,7 @@ API ドキュメントのペア一覧（62 ペア）に無いペアには、照�
 - **推測**: はい
   - 未確認: `count` を省いたとき、実 API の `trade_history` は何件返すか
   - 未確認: `count` が 1000 を超えたとき、実 API はエラーにするか、1000 件に切り詰めるか
+  - 未確認: `trade_history` の `order_id` が数字として読めないとき、実 API はエラーを返すか、空の結果を返すか
 - **利用側への影響**: `order_id` を指定すれば、注文ごとに約定を照合できる
 
 ### 約定の固定フィールド
@@ -686,6 +689,7 @@ ACCESS-NONCE 方式は、前回受け付けた nonce より大きい値を求め
 次の応答は共通形式にならない。
 
 - `content-type: application/json` なのに JSON として読めない本文（`__proto__` キーを含む本文も同じ）: HTTP 400 と `{"statusCode":400,"code":"FST_ERR_CTP_INVALID_JSON_BODY",…}`
+- `content-type: application/json` を付けた、本文が空の POST: HTTP 400 と `{"statusCode":400,"code":"FST_ERR_CTP_EMPTY_JSON_BODY",…}`。`/_control/` で本文を省略するときは、`content-type` も付けない
 - 本文が上限（Fastify の既定の 1 MiB）を超える POST: HTTP 413 と `{"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE",…}`
 - `content-type` が `application/json` でも `text/plain` でもない本文（`application/x-www-form-urlencoded` など）: HTTP 415 と `{"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE",…}`。`text/plain` の本文は文字列として受け取るので、互換ルートは「本文が object でない」の `20003` を共通形式で返す
 - `/_control/` 配下の未登録パス: HTTP 404 と `{"message":"Route … not found","error":"Not Found","statusCode":404}`
@@ -705,7 +709,7 @@ id は値の型まで検査する。`order_id` が 10 進の数字として読�
 
 発注の `amount` と `price` は、数値か 10 進表記の文字列だけを受け付ける。符号、小数点、指数は使える（`"0.001"` / `".5"` / `"1e-3"` / `0.001`）。文字列の前後の空白は無視する。真偽値、配列、オブジェクト、10 進表記でない文字列（`"0x10"` / `"0b11"` / `"1,000"`）には、`amount` なら `40001`、`price` なら `40020` を返す。成行注文に付けた `price: null` と `price: ""` は未指定として扱う。
 
-絞り込みの数値パラメータと `/_control/` の入力は、この規則の対象外である。絞り込みは文字列を JavaScript の `Number()` で数値にする（「絞り込みパラメータの不正値」節）。`/_control/` は値をそのまま `Number()` で数値にするので、`true` や `"0x10"` も数値として読む。
+絞り込みの数値パラメータと `/_control/` の入力は、この規則の対象外である。絞り込みは文字列を JavaScript の `Number()` で数値にする（「絞り込みパラメータの不正値」節）。`/_control/` のうち、fill の `price` / `amount` と、tick の `price` / 足の値は、値をそのまま `Number()` で数値にするので、`true` や `"0x10"` も数値として読む。reset、clock、faults は数値だけを受け付け、文字列の数値は読まない（「control の fill / tick 検証」節、「REST の障害注入」節）。
 
 - **根拠**: 実 API の実測（2026-09-17、認証済みの口座、照会だけ）。`GET order` に `order_id=true`、`order_id=1.5`、同じ名前の `order_id` を 2 つ、のいずれを送っても `40013`（"Invalid order id."）。`orders_info` の `order_ids` に `"1"`、`1`、`[1.5]`、`[]` のいずれを送っても `40014`（"Invalid order id array."）。`pair: true` は `40017`。コードの定義は errors.md にある
 - **実 API との差異**: 実 API は、読めない id（`40013` / `40014`）と、読めたが存在しない id（`50009`）を区別する。モックも同じで、空の `order_ids: []` にも実 API と同じ `40014` を返す。`order_ids: [true]` には実 API が `10001`（"System error."）を返すが（実測）、モックは再現せず `40014` を返す。内部エラーは仕様として当てにできないためである。取消の 2 経路に同じ入力を送ったときの実 API の応答は測っておらず、モックは照会の実測結果を当てはめている。発注の `amount` / `price` の型の誤りも、実際の注文になるので測っていない。API ドキュメントでの型は string で、指数表記や前後の空白を実 API が受け付けるかも分からない
@@ -785,9 +789,9 @@ id は値の型まで検査する。`order_id` が 10 進の数字として読�
 
 `GET /_control/state` は、状態（注文、約定、残高、時計）に、状態ファイルへの保存の状況 `persist`（「状態の永続化」節）と足の取得の状況 `candles`（「足の取得の健全性」節）を付けて返す。仮想時計のときは `clock: { mode: "virtual" }` も付く（「仮想時計」節）。付け加えたキーは読み込み時に無視されるので、この応答をそのまま状態ファイルとして保存しても読み込める。
 
-control が無効のときはエンドポイントを登録しない。`/_control/` 配下は、メソッドやパスに関係なく未登録パスの 404 になる（「共通形式でない応答」節）。有効なとき、ループバック以外から来た、正しいトークンを持たないリクエストには、登録済みのメソッドとパスの組に 403、未登録の組に 404 を返す。そのため、どのエンドポイントがあるかは外から区別できる。
+control が無効のときはエンドポイントを登録しない。`/_control/` 配下は、メソッドやパスに関係なく未登録パスの 404 になる（「共通形式でない応答」節）。有効なとき、手元からのリクエスト（「control のアクセス境界」節）でなく、正しいトークンも持たないリクエストには、登録済みのメソッドとパスの組に 403、未登録の組に 404 を返す。そのため、どのエンドポイントがあるかは外から区別できる。
 
-劣化状態（状態ファイルの保存に失敗して書き込みを止めた状態）では、状態を変えるエンドポイント（`fill` / `reject` / `tick` / `clock` / `reset`）が HTTP 503 と `{"error":"PERSIST_DEGRADED"}` を返す。`GET /_control/state` は通る（「状態の永続化」節）。保留と再送の 3 つ、切断の 3 つ、障害注入の 4 つは状態ファイルに書き込まないので、劣化状態でも通る。
+劣化状態（状態ファイルの保存に失敗して書き込みを止めた状態）では、状態を変えるエンドポイント（`fill` / `reject` / `tick` / `clock` / `reset`）が HTTP 503 と `{"error":"PERSIST_DEGRADED"}` を返す。`GET /_control/state` は通る（「状態の永続化」節）。保留と再送（`stream/hold` / `stream/held` / `stream/release`）、切断（`stream/disconnect` / `stream/refuse` / `stream/accept`）、障害注入（`faults`）は状態ファイルに書き込まないので、劣化状態でも通る。
 
 `POST /_control/orders/:id/reject` は本文を読まない。`UNFILLED` / `INACTIVE` の注文を `REJECTED` にして、`{ "order": … }` を返す。`order` は `fill` の応答の `order` と同じ形で、値は同じ時点の `GET /v1/user/spot/order` と同じである。約定は起きないので `trade` は付かない。存在しない注文には 404 `{"error":"ORDER_NOT_FOUND"}`、それ以外の状態の注文には 409 `{"error":"ORDER_NOT_ACTIVE","status":…}` を返し、どちらも状態を変えない。部分約定済みの注文を拒否できないのは、`REJECTED` の約定量は 0 という不変量 2 のためである（「6 本の不変量」節）。約定した分を残して止めたいときは取消を使う（`CANCELED_PARTIALLY_FILLED` になる）。拒否しても残高は変わらず、ロックだけが外れる。`canceled_at` は入らず、拒否した時刻は REST の応答に出ない。private stream には、`REJECTED` の `spot_order` と、ロックが外れた資産の `asset_update` が流れる（「private stream の注文ペイロード」節）。
 
@@ -830,7 +834,7 @@ control が有効なとき、既定では `127.0.0.1` で待ち受ける（`BITB
 
 ### control 時の自動約定
 
-control が有効なとき、`BITBANK_MOCK_FILL_MODE` の既定は `manual` である。`manual` では足を取得せず、自動では約定しない。約定は `/_control/` から起こす。`BITBANK_MOCK_FILL_MODE=market` を明示すると、control が有効でも市場の足で約定する。
+control が有効なとき、`BITBANK_MOCK_FILL_MODE` の既定は `manual` である。`manual` では、指値注文は自動では約定しない。約定は `/_control/` から起こす。成行注文だけは `manual` でも直近の足を取得し、発注したときに約定する（「公開 Candlestick の消費」節）。`BITBANK_MOCK_FILL_MODE=market` を明示すると、control が有効でも市場の足で約定する。
 
 - **根拠**: 本モック固有
 - **実 API との差異**: 実 API に対応する切り替えは無い
@@ -861,7 +865,7 @@ control が有効なとき、`BITBANK_MOCK_FILL_MODE` の既定は `manual` で�
 
 `POST /_control/reset` でも時計は現在時刻に戻るが、注文、約定、残高がすべて消える。
 
-market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時刻より先にあると、次の約定判定では足を取得せず、warn のログ `tick: lastTickAt "..." is ahead of now "..."; skipping candle fetch` を出す。その回の終わりに `lastTickAt` は現在時刻に戻る。この回は約定が無くても状態ファイルに保存する（再起動後に同じことを繰り返さないため）。次の回からは通常どおり足を取得して約定する。
+market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時刻より先にあると、次の約定判定では足を取得しない。未約定の注文があれば、warn のログ `tick: lastTickAt "..." is ahead of now "..."; skipping candle fetch` を出す。その回の終わりに `lastTickAt` は現在時刻に戻る。この回は約定が無くても状態ファイルに保存する（再起動後に同じことを繰り返さないため）。次の回からは通常どおり足を取得して約定する。
 
 - **根拠**: 本モック固有
 - **実 API との差異**: 実 API に対応するものは無い
@@ -927,6 +931,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 `POST /_control/orders/:id/fill`
 
 - 存在しない注文は 404 `ORDER_NOT_FOUND`、完了した注文（約定済み、取消済み、拒否済み）は 409 `ORDER_NOT_ACTIVE`
+- 本文は省略するか、JSON の object で送る。配列、`null`、文字列（`content-type: text/plain` の本文を含む）には 400 `INVALID_BODY` を返す。本文なしと同じに扱うと、残量すべてを約定させてしまうためである
 - `price` が 0 以下、有限の数値でない、桁が合わない、上限を超える、代金（`price` × 約定させる数量）が上限を超えるときは 400 `INVALID_PRICE`。上限は「数量・価格の精度」節
 - `amount` が 0 以下、残量を超える、桁が合わないときは 400 `INVALID_AMOUNT`。最小単位に丸めると 0 になる値も、桁が合わないものとして扱う（「数量・価格の精度」節）
 - 残量を超えるかどうかは、数量の最小単位で比べる。内部の残量は倍精度の浮動小数点で、部分約定を重ねると正確な値からずれるためである（`0.3 − 0.1 = 0.19999999999999998`）。`amount` と残量の差が最小単位の半分（`btc_jpy` なら `0.00005`）より小さければ、残量ちょうどとみなして残量すべてを約定させる。最小単位の半分以上大きいときだけエラーにする
@@ -935,7 +940,8 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 `POST /_control/tick`
 
 - `pair` はペア名の形だけを検査し（「ペア名の形」節）、通らなければ 400 `INVALID_PAIR`。互換ルートと違い、ペア一覧との照合はしない（「ペア一覧との照合」節）
-- `candle` も `price` も無いときは 400 `INVALID_CANDLE`
+- `candle` も `price` も無いときは 400 `INVALID_CANDLE`。両方あるときは `candle` を使い、`price` は読まない
+- 足の `timestamp` と `vol` は、省略したときと `null` のときに既定値（`timestamp` は tick の既定の時刻、`vol` は `0`）を使う
 - 足は `0 < low <= open <= high` かつ `low <= close <= high` の有限の数値でなければ 400 `INVALID_CANDLE`
 - 足の `timestamp` は `-8.64e15 <= timestamp <= 8.64e15 − 9 時間` の範囲でなければ 400 `INVALID_CANDLE`。JavaScript の `Date` が表せる範囲で、上側だけ 9 時間の余裕を取っている
 - `timestamp` が `現在時刻 + 24 時間` を超えると 400 `CANDLE_TOO_FAR_AHEAD`、60 秒の前進だけで上限を超えると 400 `CLOCK_TOO_FAR_AHEAD`（「control の時計」節）
@@ -962,7 +968,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 ### REST の障害注入
 
-`/_control/faults` で、互換ルート（`/v1/user/...`）の指定した（メソッド, パス）に対する次の N 回のリクエストに、障害を起こせる。乱数も時間も使わず、登録したとおりにだけ起きる。障害の種類（`kind`）は 4 つある。
+`/_control/faults` で、互換ルート（`/v1/user/...`）の指定した（メソッド, パス）に対する次の N 回のリクエストに、障害を起こせる。乱数も時間も使わず、登録したとおりにだけ起きる。障害の種類（`kind`）は次のとおりである。
 
 | `kind` | 状態 | 応答 |
 | --- | --- | --- |
@@ -1060,7 +1066,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 ### 公開 Candlestick の消費
 
-`BITBANK_MOCK_FILL_MODE=market` のとき、モックは互換ルートへのリクエストのたびに約定判定を行い、未約定の注文があるペアについて、公開 API の `GET /{pair}/candlestick/1min/{YYYYMMDD}` を呼ぶ。ベース URL の既定は `https://public.bitbank.cc` で、`BITBANK_PUBLIC_BASE_URL` で変えられる。
+`BITBANK_MOCK_FILL_MODE=market` のとき、モックは互換ルートへのリクエストのたびに約定判定を行い（`GET /v1/user/subscribe` と、判定より前の入力の検査でエラーになったリクエストを除く）、未約定の注文があるペアについて、公開 API の `GET /{pair}/candlestick/1min/{YYYYMMDD}` を呼ぶ。ベース URL の既定は `https://public.bitbank.cc` で、`BITBANK_PUBLIC_BASE_URL` で変えられる。
 
 次のときは取得しない。
 
@@ -1088,7 +1094,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 失敗の扱い:
 
-- 失敗は 4 種類ある。HTTP が 2xx でない、応答が `success: 1` でない、応答の形が合わない、例外が起きた、の 4 つである
+- 失敗になるのは、HTTP が 2xx でない、応答が `success: 1` でない、応答の形が合わない、要求した種類の足を選べない（`type` の不一致と重複）、通信や JSON の解釈で例外が起きた、取得範囲が広すぎるか日時として読めない、のどれかのときである
 - どの失敗でも、そのペアは約定なしのまま約定判定を続け、互換ルートは成功の応答を返す。失敗は warn のログと `GET /_control/state` の `candles` にだけ出る（「足の取得の健全性」節）
 - 失敗した範囲は取り直さない。`lastTickAt` は現在時刻へ進む。再取得、リトライ、キャッシュ、スロットルは無い
 - 成行注文だけは扱いが違う。取得に失敗したときも、直近に足が無いときも `70001` を返す
@@ -1101,7 +1107,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 公開 API のエラー応答の形は `public-api.md:24-37` に従う。そこに `{ "success": 0, "data": { "code": 10000 } }` が定義されている。API ドキュメントには、英語版と日本語版で対象の範囲が違う記述が 2 つある。`errors.md:20` はエラーの形を一般的なものとして書くが、`errors_JP.md:20` は private API のエラーに限定している。`public-api.md:28` はどのエンドポイントもエラーを返し得ると書くが、`public-api_JP.md:28` は不正なリクエストの場合に限定している。モックはどちらかを正しいとは決めていない。`success` が 1 でない応答をすべて失敗として扱うので、この違いはモックの挙動に影響しない。
 
-公開 API のリクエスト数の上限は、API ドキュメントに数値が書かれていない（`public-api.md:24-37`。日本語版も同じ）。`errors.md:42` は、リクエストが多すぎるときのコード `10009` を定義している。取得は定期実行ではなく、互換ルートへのリクエストのたびに起きる。未約定の注文が 1 本でもあれば、照会を含む互換ルートへのリクエスト 1 回ごとに取得が走る。1 分足を取得するからといって、取得が 1 分に 1 回になるわけではない。`10009` が返っても、ほかの失敗と同じに扱う。
+公開 API のリクエスト数の上限は、API ドキュメントに数値が書かれていない（`public-api.md:24-37`。日本語版も同じ）。`errors.md:42` は、リクエストが多すぎるときのコード `10009` を定義している。取得は定期実行ではなく、互換ルートへのリクエストのたびに起きる。未約定の注文が 1 本でもあれば、照会を含め、約定判定を行うリクエスト 1 回ごとに取得が走る。1 分足を取得するからといって、取得が 1 分に 1 回になるわけではない。`10009` が返っても、ほかの失敗と同じに扱う。
 
 - **根拠**: 公開 API の Candlestick（`public-api.md:294-346`、`public-api_JP.md:294-346`。パスの書式 `:299`、パラメータ表 `:307-308`、日付書式の注記 `:310-312`、フィールド表 `:316-320`、応答例 `:324-346`）。ベース URL とエラー応答の形は `public-api.md:24-37`。`10009` は `errors.md:42`。日付を UTC で区切ることは実 API の実測による（2026-12-02）
 - **実 API との差異**: 応答の検査が API ドキュメントより緩い点が 2 つある。`ohlcv` の先頭 5 要素に number を受け付けることと、`candlestick` の要素数を 1 に限らないことである。厳しい点も 2 つある。`type` の不一致と、要求した種類の重複を失敗にすることである。取得するのは 1 分足だけで、ほかの種類の足も、ほかの公開エンドポイントも呼ばない。呼ぶ先は実際の公開 API なので、公開 API の応答そのものにモックとの差異は無い。取得先は `BITBANK_PUBLIC_BASE_URL` で変えられる
@@ -1126,7 +1132,7 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 書き出しに失敗すると（ディスク不足、権限など）、`persist failed: ...` を warn のログに出し、劣化状態になる。劣化状態では、状態を変えるリクエストを受け付けない（`BITBANK_MOCK_PERSIST_FAILURE`、既定 `degrade`）。
 
-- 受け付けないのは、発注、取消、`/_control/` の fill / tick / clock / reset である。互換ルートは共通形式で `70001` を返し、`/_control/` は HTTP 503 と `PERSIST_DEGRADED` を JSON で返す
+- 受け付けないのは、発注、取消、`/_control/` の fill / reject / tick / clock / reset である。互換ルートは共通形式で `70001` を返し、`/_control/` は HTTP 503 と `PERSIST_DEGRADED` を JSON で返す
 - 照会（`GET order`、`orders_info`、`active_orders`、`trade_history`、`assets`、`GET /_control/state`）は受け付ける。失敗したシナリオの状態を読み出せるようにするためである。状態ファイルに書かない `/_control/stream/*` も受け付ける（「private stream の保留・再送」節）
 - 書き出しに失敗したリクエストそのものにも失敗の応答を返すが、状態は巻き戻さない。その注文はメモリに残り、照会で見つかる。再送は受け付けないので、二重注文にはならない
 - market モードの自動約定も止まる。照会のたびにメモリの状態だけが進み、状態ファイルとの差が広がるのを防ぐためである
@@ -1222,9 +1228,9 @@ private stream は PubNub ではなく WebSocket で配信する。接続先は 
 - クライアントが送ったメッセージは読まずに捨てる。1024 バイトを超えるメッセージが来たら close code `1009` で閉じる。複数のフレームに分けて送られたメッセージは、合計の大きさで判定する
 - WebSocket の upgrade でない `GET /_stream/private` には、HTTP 426 と `{"error":"UPGRADE_REQUIRED"}` を返す
 - 新しい接続を受け付けない間（`POST /_control/stream/refuse` の後）は、upgrade かどうかに関わらず HTTP 503 と `{"error":"STREAM_REFUSED"}` を返す。426 より先に判定する（「private stream の切断」節）
-- `Origin` ヘッダがあり、そのホスト名が `localhost`、`127.0.0.1`、`[::1]` のどれでもない接続には、HTTP 403 と `{"error":"FORBIDDEN"}` を返す。upgrade かどうかに関わらず、ほかの判定より先に返す。ブラウザは WebSocket の接続に `Origin` を必ず付け、同一オリジンの制限を掛けないので、同じ PC のブラウザで開いた外部の Web ページが通知を読めないようにするためである。`Origin` の無い接続（ブラウザ以外のクライアント）と、`http://localhost:3000` のような手元のページからの接続は通す（「control のアクセス境界」節）
+- `Origin` ヘッダがあり、それがループバックのオリジン（`http://` か `https://` で始まり、ホスト名が `localhost`、`127.0.0.1`、`[::1]` のどれか）でない接続には、HTTP 403 と `{"error":"FORBIDDEN"}` を返す。upgrade かどうかに関わらず、ほかの判定より先に返す。ブラウザは WebSocket の接続に `Origin` を必ず付け、同一オリジンの制限を掛けないので、同じ PC のブラウザで開いた外部の Web ページが通知を読めないようにするためである。`Origin` の無い接続（ブラウザ以外のクライアント）と、`http://localhost:3000` のような手元のページからの接続は通す（「control のアクセス境界」節）
 
-モックが接続を切るのは次の場合だけで、close code で区別できる。
+モックが接続を切るのは次の場合で、close code で区別できる。このほか、WebSocket のプロトコルに反するフレームや、UTF-8 として読めないテキストを受け取ると、WebSocket のライブラリが `1002` / `1007` で閉じる。
 
 | close code | いつ | 状態 |
 | --- | --- | --- |
@@ -1315,7 +1321,7 @@ API ドキュメントのフィールド表は、英語版と日本語版で 5 �
 時計だけが動く変化（`POST /_control/clock`、tick の最後の時計の前進）では何も送らない。
 
 - **根拠**: モック固有の設計である。実 API の約定は市場が動いたときに起き、利用者のリクエストとは関係なく通知される
-- **実 API との差異**: イベントが起きるきっかけが違う。実 API は市場が動いたときに送る。market モードのモックは、互換ルート（`GET /v1/user/subscribe` を除く）か `/_control/` の fill・tick にリクエストが来たときに送る。manual モードの約定は `/_control/` を操作したときだけ起きる
+- **実 API との差異**: イベントが起きるきっかけが違う。実 API は市場が動いたときに送る。market モードのモックは、互換ルート（`GET /v1/user/subscribe` を除く）か `/_control/` の fill・tick にリクエストが来たときに送る。manual モードの約定は、成行注文の発注と `/_control/` の操作で起きる
 - **推測**: はい
   - モック独自: 読み取りのリクエストが起こした約定もイベントとして送る（送らないと、応答に出ている約定が stream に届かず、両者が食い違う）
 - **利用側への影響**: イベントが来ないことを、約定していない根拠にしない。market モードで約定を stream で受けるには、互換ルート（例: `GET /v1/user/spot/active_orders`）を定期的に呼ぶか、control を有効にして `/_control/` の fill・tick を呼ぶ。`GET /v1/user/subscribe` を呼んでも約定は進まない。再現性が要るシナリオでは、manual モードで `/_control/` から約定を起こす
@@ -1388,14 +1394,14 @@ release の後は通常の配信に戻る。
 - ためたメッセージを捨てるには、`order: []` で release する。送るメッセージが 0 通なら、接続が無くても成功する。何もたまっていない保留を `order` の省略で解くときも同じである
 - 時計だけの変化のように、メッセージを作らない変化はためない
 - ためられるのは 10,000 通までである。環境変数では変えられない
-- 1 回の変化のメッセージが上限に入りきらないときは、その変化のメッセージを 1 通もためず、`overflowed` を `true` にする。それ以降の変化もためず、通数を `dropped` に数える。警告のログは最初の 1 回だけ出す。状態を変えるリクエストはエラーにならない
+- 1 回の変化のメッセージが上限に入りきらないときは、その変化のメッセージを 1 通もためず、`overflowed` を `true` にする。それ以降の変化もためない。ためなかったメッセージの通数は、最初に入りきらなかった変化の分も含めて `dropped` に数える。警告のログは最初の 1 回だけ出す。状態を変えるリクエストはエラーにならない
 - `overflowed` が `true` のとき、release は 409 `{"error":"STREAM_HOLD_OVERFLOWED","limit":…,"dropped":…}` を返す。元に戻すには `POST /_control/reset` を呼ぶ（「private stream と状態の初期化」節）
 - 保留していないときの release は 409 `{"error":"NOT_HOLDING"}` を返す
 - 次の場合、release は 400 `{"error":"INVALID_RELEASE_ORDER","held":…,"limit":…}` を返す: 本文がオブジェクトでない、`order` が数値の配列でない（`"1"` のような文字列は数値として扱わない）、番号が整数でない、番号が 1 からためた数までの範囲に無い、`order` が上限より長い
 - release の検査は、本文の形、保留の有無（`NOT_HOLDING`）、上限の超過（`STREAM_HOLD_OVERFLOWED`）、番号の範囲と `order` の長さ、接続の有無（`NO_STREAM_CLIENTS`）の順に行う。エラーを返したときは、保留も、ためたメッセージもそのまま残る
 - 保留中かどうかと、ためたメッセージはメモリにだけあり、状態ファイルにも `GET /_control/state` にも出ない。再起動すると消える
 - 状態ファイルに書かないので、劣化状態でも 3 つのエンドポイントは使える（「private stream と永続化の失敗」節）
-- control が無効のときと、ループバック以外からのリクエストの扱いは、ほかの `/_control/` と同じである（「`/_control/`」節、「control のアクセス境界」節）
+- control が無効のときと、手元以外からのリクエストの扱いは、ほかの `/_control/` と同じである（「`/_control/`」節、「control のアクセス境界」節）
 
 上限の 10,000 通は、利用側のプログラムを保留したまま動かす実験を想定して決めた。1 回の発注が 2〜4 通なので、数千回の発注まで収まる。1 通は数百バイトなので、上限までためても数 MB である。
 
@@ -1432,14 +1438,14 @@ release の後は通常の配信に戻る。
 - 切っている間も受け付けない間も、互換ルートと `/_control/` は通常どおり使える。状態を変えるリクエストもエラーにならない
 - 受け付けない状態はメモリにだけあり、状態ファイルにも `GET /_control/state` にも出ない。再起動すると、受け付ける状態で始まる。`POST /_control/reset` でも受け付ける状態に戻る
 - 状態ファイルに書かないので、劣化状態でも 3 つのエンドポイントは使える。劣化状態になる前に refuse していれば、503 は劣化状態でも続く（「private stream と永続化の失敗」節）
-- control が無効のときと、ループバック以外からのリクエストの扱いは、ほかの `/_control/` と同じである（「`/_control/`」節、「control のアクセス境界」節）。control が無効ならこれらのエンドポイントは無いので、接続は常に受け付ける
+- control が無効のときと、手元以外からのリクエストの扱いは、ほかの `/_control/` と同じである（「`/_control/`」節、「control のアクセス境界」節）。control が無効ならこれらのエンドポイントは無いので、接続を受け付けない状態（503）にはならない
 
 close code を `1001` にしたのは、ほかの切断と区別するためである。`1011` は送信の失敗に、`1012` は reset に使っている。close frame を送らずに TCP を切る方法（クライアントには `1006` に見える）は、モックの不具合による切断と見分けられない。実 API の配信は PubNub で、close code を見るのはモック用の接続層だけなので、実 API に似せる必要は無い。`1001` の本来の意味はサーバーの停止だが、モックは停止しない。
 
 受け付けないことを upgrade の前の HTTP 503 で返すのは、接続できなかったこととして扱えるようにするためである。接続を受けてからすぐ閉じると、利用側には接続の直後に切れたように見え、close code による切断と区別しにくい。本文は `/_control/` の失敗と同じ `{"error": …}` の形である。
 
 - **根拠**: モック固有の設計である
-- **実 API との差異**: bitbank API に無いエンドポイントである。実 API の切断は、いつどう切れるかを利用者が選べず、再接続は PubNub の SDK と API ドキュメントの再接続の手順（`private-stream.md:505-512`）で行う。モックは `/_control/` から操作したときだけ切れ、close code は `1001` で固定である。ネットワークの切断（close frame の無い切断）と、接続ごとの切断は起こせない。受け付けない間の HTTP 503 も PubNub の経路には無い
+- **実 API との差異**: bitbank API に無いエンドポイントである。実 API の切断は、いつどう切れるかを利用者が選べず、再接続は PubNub の SDK と API ドキュメントの再接続の手順（`private-stream.md:505-512`）で行う。モックのこの切断は `POST /_control/stream/disconnect` を呼んだときだけ起き、close code は `1001` で固定である（ほかの理由で切れるときの close code は「private stream」節）。ネットワークの切断（close frame の無い切断）と、接続ごとの切断は起こせない。受け付けない間の HTTP 503 も PubNub の経路には無い
 - **推測**: はい
   - モック独自: 切断の close code を `1001` で固定し、reason に操作したエンドポイントの名前を入れる
   - モック独自: 受け付けない間は upgrade の前に HTTP 503 と `{"error":"STREAM_REFUSED"}` を返し、426 より先に判定する
@@ -1627,7 +1633,7 @@ engine（`src/engine/`）は、自分の計算と不変量が成り立つため�
 
 桁の検査は、数量を桁の格子に載せる保証ではない。`fitsDigits()` が許す幅は、小さな値では桁だけで決まり、大きな値では値の大きさに比例する（「不変量 5 と `fillOrder` のクランプ」）。engine の計算はこの保証に依存しない。
 
-engine の関数を直接呼ぶと桁は検査されない。`src/` にそのような経路はなく、`/_control/` も routes で `fitsDigits` を通す。
+engine の関数を直接呼ぶと桁は検査されない。リクエストで受け取った数量と価格は、互換ルートも `/_control/` も routes で `fitsDigits` を通す。検査しないのは、リクエストから来ない値である。成行注文の約定価格（取得した足の終値）と、`fill` で `price` や `amount` を省略したときに使う値（その注文の指値と残量）がこれに当たる。
 
 利用側への影響: 桁に合わない値に返る応答は、経路と対象で異なる。1 つのコードで判定せず、コードと HTTP ステータスの組で扱う。`/_control/` は共通形式で返さない（「`/_control/`」節）。
 
@@ -1696,7 +1702,7 @@ engine の関数を直接呼ぶと桁は検査されない。`src/` にそのよ
 
 #### 移行してきた状態
 
-v1 / v2 の状態ファイルから移行した結果が前提や不変量を破っていても、起動は止めない。`migrated paper state violates invariant preconditions: …` または `migrated paper state violates invariants: …` を warn に出して起動する。移行の入力はモックが書いたものとは限らず、止めると古い状態ファイルの利用者が起動できなくなるためである。移行後の状態は v3 として書き出されるので、次の起動からは通常の検査を受ける。
+v1 / v2 の状態ファイルから移行した結果が前提や不変量を破っていても、起動は止めない。`migrated paper state violates invariant preconditions: …` または `migrated paper state violates invariants: …` を warn に出して起動する。移行の入力はモックが書いたものとは限らず、止めると古い状態ファイルの利用者が起動できなくなるためである。移行後の状態は、起動時には書き出さない。最初に状態を保存したとき（発注、取消、約定など）に v3 として書き出され、それ以降の起動では通常の検査を受ける。
 
 v2 のモックは発注時に `availableOf` を見ていた。v2 のモックが書いた状態が不変量 6 を破ることはない。
 
@@ -1740,7 +1746,7 @@ v2 のモックは発注時に `availableOf` を見ていた。v2 のモック�
 - `placeOrder` は `nextOrderSeq` が、`fillOrder` は `nextTradeSeq` が安全な整数の範囲を外れていたら、状態を変えずに `ORDER_SEQ_EXHAUSTED` / `TRADE_SEQ_EXHAUSTED` を返す（`canIssue()`）。互換ルートの発注は `70001` を返す。配る ID は必ず直前より大きく、重複しない
 - 約定も止まる。`runTick()` はその tick を丸ごと失敗にする。`POST /_control/tick` は 400 `applyFill: TRADE_SEQ_EXHAUSTED` を返し、market モードの `SessionStore.tick()` は warn を出してそのペアを飛ばす
 - 飽和した採番は、読み込み時の違反にしない。遷移関数だけで作った状態が次の起動で読めなくなるのを避けるためである。履歴は読めて、新しい発注と約定だけが失敗する
-- v2 の注文 ID は `Date.now() * 1000 + counter` である（「注文 ID」節）。この値が `2^53` に届くのは 2255 年なので、v2 から移行した状態が飽和することは実際にはない
+- v2 の注文 ID は、時刻から作った値（`Date.now() * 1000 + counter`）である。この値が `2^53` に届くのは 2255 年なので、v2 から移行した状態が飽和することは実際にはない
 
 前提の検査を置く場所は、次のように決めている。
 
@@ -1764,15 +1770,15 @@ trade には実際に約定した量（`remainingOf()` の値）が入る。そ�
 
 `fillOrder` の側で trade の合計と `executedAmount` を正確に一致させることは、倍精度ではできない。最後の約定量は `startAmount - prevExecuted` を丸めた値で、これを `prevExecuted` に加えても `startAmount` に戻る保証がない。数量を整数の最小単位で持つ方式は採用していない。
 
-`fitsDigits()` は、スケールした値と整数の差を、`1e-8` とスケールした値の `2^-50` 倍の大きいほうで判定する。数量 4 桁なら、許す幅は `6710.8864` までは `1e-12` で、それより大きい数量では 4〜8 ulp に比例して広がる（「数量・価格の精度」節）。桁の検査は、数量を桁の格子に載せる保証ではない。
+`fitsDigits()` は、スケールした値と整数の差を、`1e-8` とスケールした値の `2^-50` 倍の大きいほうで判定する。数量 4 桁なら、許す幅は約 `1125.9` までは `1e-12` で、それより大きい数量では値に比例して広がる（スケールした値の 4〜8 ulp。「数量・価格の精度」節）。桁の検査は、数量を桁の格子に載せる保証ではない。
 
 #### 不変量 6 の許容差
 
-不変量 6 の判定に使う `1e-9`（`src/engine/invariants.ts` の `BALANCE_ABS_TOL`）は固定の絶対値で、根拠の記録がない。
+不変量 6 の判定に使う `1e-9`（`src/engine/invariants.ts` の `BALANCE_ABS_TOL`）は固定の絶対値で、導出した根拠は無い。
 
 残高が約 `8.39e6`（`2^23`）を超えると、`1e-9` は 1 ulp より小さくなる。不変量 5 で固定の絶対値が問題になったのと同じ形である。既定の初期残高は jpy `1,000,000` なので、`POST /_control/reset` で残高を 1 桁上げるとこの範囲に入る。
 
-ただし、遷移関数だけで作った状態が誤って違反と判定される例は見つかっていない。残高を使い切る買いを `1e6`〜`1e11` の範囲で試し、違反は 0 件だった。再現する例がないまま許容差を変えると実際の違反を見逃すおそれがあるので、値は変えていない。変える場合は、不変量 5 と同じ絶対項と相対項の和にする。
+ただし、遷移関数だけで作った状態が誤って違反と判定される例は見つかっていない。残高を使い切る買いを `1e6`〜`1e11` の範囲で試し、違反は 0 件だった。再現する例がないまま許容差を変えると実際の違反を見逃すおそれがあるので、値は固定の絶対値のままにしている。
 
 利用側への影響: 残高が `8.39e6` を超える資産では、読み込み時の検査が丸め誤差を違反と判定し、起動に失敗するおそれがある。
 
@@ -1784,7 +1790,7 @@ trade には実際に約定した量（`remainingOf()` の値）が入る。そ�
 
 対象の経路は、`computeLocked()`、`availableOf()`、`invariantViolations()` の不変量 6、`fillOrder()` の残高の更新、`GET /v1/user/assets` の `amount_precision`、`precisionOf()` である。
 
-資産名が入る経路は、ペア名のセグメントと `POST /_control/reset` の `balances` のキーである。どちらも `[a-z0-9]+` に限るので、該当しうる資産名は `constructor` だけである。
+リクエストから資産名が入る経路は、ペア名のセグメントと `POST /_control/reset` の `balances` のキーである。どちらも `[a-z0-9]+` に限るので、リクエストから入りうる名前は `constructor` だけである。状態ファイルの `balances` のキーには文字の制限が無いので、手で書いた状態ファイルからは、ほかの名前（`toString` など）も入りうる。
 
 ### 6 本の不変量
 

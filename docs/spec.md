@@ -8,7 +8,7 @@ bitbank-lab-mock の仕様をまとめた文書です。このモックに接続
 
 ## 1. 全体像
 
-1 つのサーバプロセスが、1 つの口座の注文・約定・残高を管理します。API は次の 3 種類で、どれも同じ口座のデータを扱います。
+1 つのサーバプロセスが、1 つの口座の注文・約定・残高を管理します。API は次のとおりで、どれも同じ口座のデータを扱います。
 
 | API | パス | 役割 | bitbank API との関係 |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ npm ci
 BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0.1:14000
 ```
 
-主な設定は次の 3 つです。環境変数の一覧は [`README.md`](../README.md) の「環境変数」にあります。
+主な設定は次のとおりです。環境変数の一覧は [`README.md`](../README.md) の「環境変数」にあります。
 
 | 環境変数 | 値 | 意味 |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 指値注文は自動では約定しません。control の次の操作で約定させます。
 
 - `POST /_control/orders/:order_id/fill`: 注文を指定して約定させます。`amount` を指定すれば部分約定、省略すれば残量すべてが約定します。
-- `POST /_control/tick`: 1 分足を 1 本渡します。安値が指値以下の買い注文と、高値が指値以上の売り注文が、残量すべて、指値の価格で約定します。
+- `POST /_control/tick`: 1 分足を 1 本渡します。安値が指値以下の買い注文と、高値が指値以上の売り注文が、残量すべて、指値の価格で約定します。対象は、足の開始時刻（省略すると現在時刻）以前に発注した注文です。
 
 ### 4.2 market モード
 
@@ -103,7 +103,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 - バックグラウンドでの監視はしていません。互換ルートへのリクエスト（照会を含む）を処理するときに、前回の判定以降の足を調べます。
 - 判定をしないリクエストもあります。`GET /v1/user/subscribe` と、認証に失敗したリクエストでは判定をしません。パラメータの不正でエラーになるリクエストは、エラーの種類によって、判定をする場合としない場合があります。状態ファイルへの書き込みに失敗して更新を止めている間（9 章）も、判定をしません。
-- 判定に使うのは確定した足だけです。そのため約定が起きるのは、価格が指値に達した足が確定した後に、最初に判定をするリクエストのときです。
+- 判定に使うのは確定した足だけです。そのため約定が起きるのは、価格が指値に達した足が確定した後に、最初に判定をするリクエストのときです。対象になるのは発注より後に始まった足なので、発注から約定までは最短でも 1 分かかります。
 - 足の取得に失敗しても、それが原因でリクエストがエラーになることはありません。失敗した範囲は取り直さないので、その間に指値に達していた注文は約定しないまま残ります。取得の状況は `GET /_control/state` の `candles` で確認できます。
 
 ### 4.3 成行注文
@@ -138,7 +138,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | `GET /v1/user/spot/active_orders` | 未約定（`UNFILLED` / `PARTIALLY_FILLED`）の注文の一覧。`count` / `from_id` / `end_id` / `since` / `end` で絞り込む |
 | `GET /v1/user/spot/trade_history` | 約定の一覧。既定は新しい順。`count` が 1000 を超えるときは 1000 件に切り詰める |
 | `POST /v1/user/spot/cancel_order` | 取消。取消済みには `50026`、約定済みには `50027`、存在しない注文と拒否された注文には `50009` |
-| `POST /v1/user/spot/cancel_orders` | 一括取消。30 件まで（超えると `40015`）。存在しない id は無視する。約定済み・取消済みの注文が含まれていると、1 件も取り消さずにエラーを返す |
+| `POST /v1/user/spot/cancel_orders` | 一括取消。30 件まで（超えると `40015`）。存在しない id は無視する。約定済み・取消済み・拒否された注文が含まれていると、1 件も取り消さずにエラーを返す。取り消せる注文が 1 件も無ければ `50009` |
 | `GET /v1/user/assets` | 残高。`free_amount = onhand_amount - locked_amount` が、応答の文字列の値どうしで成り立つ |
 | `GET /v1/user/subscribe` | ダミーの `pubnub_channel` / `pubnub_token` を返す。private stream の接続には使わない |
 
@@ -161,7 +161,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | 口座と制限 | 残高不足 `60001` / 同時未約定 30 件超 `60011` / 一括取消 30 件超 `40015` / 発注停止のペア `70017` |
 | その他 | どのパラメータが不正か特定できない `20003` / 内部エラー（状態ファイルに書き出せない、成行の価格を取得できない）`70001` / control で発生させた 429 `10009` |
 
-数量や価格の桁が合わない値と 0 以下の値は、欠落ではなく不正な値として扱います。ここに挙げたのは主なもので、実 API のすべてのエラーコードを実装しているわけではありません。
+数量や価格の桁が合わない値と 0 以下の値は、欠落ではなく不正な値として扱います。取消（`cancel_order` / `cancel_orders`）では、`pair` が無いときと文字列でないときに `20003` を返します。ここに挙げたのは主なもので、実 API のすべてのエラーコードを実装しているわけではありません。
 
 詳細: fidelity.md の [エラーコード](fidelity.md#エラーコード)、[パラメータの型強制](fidelity.md#パラメータの型強制)、[認証](fidelity.md#認証)、[レート制限](fidelity.md#レート制限)
 
@@ -181,7 +181,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 - 1 回の変化で複数のメッセージを送るときは、注文、約定、資産の順です。モックが順序を入れ替えたり、重複や欠落を起こしたりすることはありません。意図的に起こすには control を使います（7.3）。
 - 接続時点の状態は送りません。接続後に REST で取得してください。
 - メッセージが HTTP の応答より先に届くことがあります。
-- 成行注文では、`FULLY_FILLED` の `spot_order_new` が 1 通だけ届きます。
+- 成行注文では、注文の通知は `FULLY_FILLED` の `spot_order_new` 1 通だけです（`UNFILLED` の通知はありません）。約定と残高の通知は、指値の約定と同じように届きます。
 - `asset_update` のキーは既定で camelCase です。API ドキュメントの表と例が食い違っているので、`BITBANK_MOCK_STREAM_ASSET_KEYS=snake` で snake_case に切り替えられます。
 - `spot_order_invalidation` は送りません。
 
@@ -189,7 +189,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 ## 7. control
 
-`BITBANK_MOCK_CONTROL=1` のときだけ使えます。応答は互換ルートの形式（`success` / `data`）ではなく、通常の JSON です。失敗は HTTP ステータス（400 / 403 / 404 / 409 / 503）で表します。手元からのリクエスト（接続元・`Host`・`Origin` がループバック）はそのまま通り、それ以外には `X-Control-Token` が必要です。各エンドポイントの詳細は [`control.md`](control.md) にあります。
+`BITBANK_MOCK_CONTROL=1` のときだけ使えます。応答は互換ルートの形式（`success` / `data`）ではなく、通常の JSON です。失敗は HTTP ステータス（400 / 403 / 404 / 409 / 503）で表します。手元からのリクエスト（接続元と `Host` がループバックで、`Origin` が無いかループバック）はそのまま通り、それ以外には `X-Control-Token` が必要です。各エンドポイントの詳細は [`control.md`](control.md) にあります。
 
 ### 7.1 データの操作
 
@@ -226,7 +226,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | `no_response` | する | 応答を返さずに接続を切る |
 | `server_error_after_apply` | する | 5xx |
 
-下の 2 つは、リクエストを通常どおり処理したうえで、応答だけを失敗させます。クライアントには成否が分かりませんが、照会と private stream には結果が反映されます。
+`no_response` と `server_error_after_apply` は、リクエストを通常どおり処理したうえで、応答だけを失敗させます。クライアントには成否が分かりませんが、照会と private stream には結果が反映されます。
 
 保留、接続拒否、登録した障害はメモリ上にだけ保持し、reset と再起動で消えます。
 
@@ -241,7 +241,8 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 - 仮想時計では、時計を進めない限り、続けて出した注文の `ordered_at` は同じ値になります。順序は `order_id` で判別できます。
 - 仮想時計では、既存の注文・約定・取消の時刻より前には時計を戻せません。戻すには reset を使います。実時刻モードでは、この制限はありません。
 - 時計の値は状態ファイルに保存され、再起動後も続きから進みます。
-- 認証で使う時刻（ACCESS-TIME-WINDOW の判定）だけは、仮想時計のときも実時刻です。
+- 認証で使う時刻（ACCESS-TIME-WINDOW の判定）と、成行注文の価格を取得する範囲は、仮想時計のときも実時刻です。
+- 仮想時計の最初の値は、状態ファイルが無い状態で起動したときと reset したときの実時刻です。時刻まで再現するには、最初に `POST /_control/clock` の `{lastTickAt}` で時計を決まった値に合わせます。
 
 詳細: fidelity.md の [仮想時計](fidelity.md#仮想時計)、[control の時計](fidelity.md#control-の時計)
 
@@ -250,7 +251,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 - 状態ファイル（既定は `~/.bitbank-mock/sessions/default/state.json`）には、注文・約定・残高、ID の連番、時計の値をまとめて保存します。保存先は `BITBANK_MOCK_STATE_PATH` で変えられます。
 - 注文・約定・残高が変わるたびに、全体を書き出します。書き込みの途中でプロセスが止まっても、壊れたファイルは残りません。
 - サーバは起動時に状態ファイルを読み込み、前回の続きから再開します。
-- 状態ファイルへの書き込みに失敗すると、サーバは以降、注文や残高を変更するリクエストにエラーを返します（互換ルートは `70001`、control は 503）。`BITBANK_MOCK_PERSIST_FAILURE=ignore` を指定したときは、エラーにせず動作を続けます。照会は使えます。元に戻すには再起動します。
+- 状態ファイルへの書き込みに失敗すると、サーバは以降、状態を変えるリクエスト（発注、取消、control の fill / reject / tick / clock / reset）にエラーを返します（互換ルートは `70001`、control は 503）。書き込みに失敗したリクエストにもエラーを返しますが、その変更はメモリに残り、照会に出ます。`BITBANK_MOCK_PERSIST_FAILURE=ignore` を指定したときは、エラーにせず動作を続けます。照会は使えます。元に戻すには再起動します。
 - 同じ状態ファイルを複数のプロセスで同時に使うことはできません。複数のプロセスを並行して動かすときは、`BITBANK_MOCK_STATE_PATH` をプロセスごとに分けます。
 - 状態ファイルが壊れている場合や、3.4 の条件を満たさない場合は、サーバは起動しません（例外は 3.4）。自動修復はしません。
 

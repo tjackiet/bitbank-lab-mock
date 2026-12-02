@@ -4,7 +4,7 @@ import { fitsDigits, precisionOf } from "../engine/precision.ts";
 import { activeOrders, pairAssets } from "../engine/state.ts";
 import { placeOrder, TransitionError } from "../engine/transitions.ts";
 import { CreateOrderRequestSchema } from "../schemas/requests.ts";
-import { ErrorCode, err, ok } from "./envelope.ts";
+import { ErrorCode, type ErrorCodeValue, err, ok } from "./envelope.ts";
 import { formatOrder } from "./format.ts";
 import { asRecord, createOrderParamErrorCode, isMissing } from "./params.ts";
 
@@ -38,7 +38,7 @@ export const MAX_ACTIVE_ORDERS = 30;
  * **並び順（どれが先に返るか）は実測していない。** `pair` を先頭に置いたのは rest-api.md の
  * パラメータ表の並びに合わせたもので、実 API の優先順の再現ではない。
  */
-function missingCreateOrderCode(body: unknown): number | null {
+function missingCreateOrderCode(body: unknown): ErrorCodeValue | null {
   const b = asRecord(body);
   // 本文そのものが object でない（配列・数値・文字列）。**どのフィールドの問題かを言えない**ので、
   // ここは `20003` 据え置きである（`docs/fidelity.md` の「エラーコード」節）。

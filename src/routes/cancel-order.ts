@@ -42,7 +42,7 @@ function cancelSchemaErrorCode(
   return paths.includes(idField) ? idCode : ErrorCode.INVALID_PARAMETER;
 }
 
-function terminalCancelCode(order: OrderRecord): number | null {
+function terminalCancelCode(order: OrderRecord): ErrorCodeValue | null {
   if (order.status === "CANCELED_UNFILLED" || order.status === "CANCELED_PARTIALLY_FILLED") {
     return ErrorCode.ALREADY_CANCELED;
   }
@@ -133,7 +133,7 @@ export const cancelOrderRoutes: FastifyPluginAsync = async (fastify) => {
     for (const id of wantIds) {
       const target = working.orders.find((o) => o.id === id && o.pair === parsed.data.pair);
       // そのペアの注文に解決しない id（存在しない / 別のペア）は黙って飛ばす。
-      // エラーにはせず、解決した分だけ取り消す（docs/fidelity.md の同行）。
+      // エラーにはせず、解決した分だけ取り消す（`docs/fidelity.md` の「取消済み・約定済みの取消」節）。
       if (!target) continue;
       const terminal = terminalCancelCode(target);
       if (terminal !== null) return err(terminal);

@@ -89,6 +89,29 @@ describe("GET /v1/user/spot/trade_history", () => {
     expect(body.data.trades.every((t) => t.order_id === 10)).toBe(true);
   });
 
+  // `order_id` は文字列として比べるだけで、数字として読めるかは見ない
+  // （`docs/fidelity.md` の「trade_history の絞り込み」節）。
+  it("数字として読めない order_id はエラーにせず、空の trades を返す", async () => {
+    const state = buildState({
+      trades: [buildTrade({ tradeId: "1", orderId: "10", executedAt: "2026-01-01T00:01:00.000Z" })],
+    });
+    const { fastify } = await build(state);
+    const res = await fastify.inject({
+      method: "GET",
+      url: "/v1/user/spot/trade_history?order_id=abc",
+    });
+    expect(res.json()).toEqual({ success: 1, data: { trades: [] } });
+  });
+
+  it.each(["order_id=", "order_id=10&order_id=11"])("%s は 20003 を返す", async (query) => {
+    const { fastify } = await build(buildState());
+    const res = await fastify.inject({
+      method: "GET",
+      url: `/v1/user/spot/trade_history?${query}`,
+    });
+    expect(res.json()).toEqual({ success: 0, data: { code: 20003 } });
+  });
+
   /**
    * `since` と `end` が**実際に絞り込むこと**を見る。
    *

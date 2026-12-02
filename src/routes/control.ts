@@ -363,7 +363,9 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
         low: Number(raw.low),
         close: Number(raw.close),
         vol: Number(raw.vol ?? 0),
-        timestamp: raw.timestamp === undefined ? bounds.defaultTimestamp : Number(raw.timestamp),
+        // `null` も省略として扱う（`vol` と同じ）。`Number(null)` は 0 なので、そのまま読むと
+        // 1970 年の足になり、実時刻モードではどの注文にも当たらないまま時計だけが進む。
+        timestamp: raw.timestamp == null ? bounds.defaultTimestamp : Number(raw.timestamp),
       };
     } else if (body.price !== undefined) {
       const price = Number(body.price);
@@ -493,13 +495,17 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
 
   fastify.post("/orders/:order_id/fill", async (request, reply) => {
     const orderId = String((request.params as { order_id: string }).order_id);
-    const body = asRecord(request.body) ?? {};
     const store = fastify.store;
     const order = store.state().orders.find((o) => o.id === orderId);
     if (!order) return reply.code(404).send({ error: "ORDER_NOT_FOUND" });
     if (!isActive(order)) {
       return reply.code(409).send({ error: "ORDER_NOT_ACTIVE", status: order.status });
     }
+    // 本文を省略したときだけ `{}`（残量すべてを指値で約定）と見なす。配列・null・文字列
+    // （`text/plain` の本文）を「本文なし」と同じに扱うと、`amount` を指定したつもりの
+    // リクエストが、形の違いだけで残量すべての約定になる（reset / clock と同じ扱い）。
+    const body = request.body === undefined ? {} : asRecord(request.body);
+    if (!body) return reply.code(400).send({ error: "INVALID_BODY" });
 
     const remaining = remainingOf(order);
     const digits = precisionOf(order.pair);
