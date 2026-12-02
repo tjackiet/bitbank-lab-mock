@@ -1,6 +1,6 @@
 import type { Candle } from "../engine/candles.ts";
 import { defaultFetchCandles } from "../engine/candles.ts";
-import { runTick } from "../engine/match.ts";
+import { ONE_MIN_MS, runTick, tickWindowFromMs } from "../engine/match.ts";
 import { defaultStatePath, loadState, saveState } from "../engine/persist.ts";
 import {
   activeOrders,
@@ -447,7 +447,13 @@ export class SessionStore {
         result.set(pair, []);
         continue;
       }
-      const r = await this.fetchCandlesTracked(pair, lastMs, nowMs);
+      // 判定するのは、終わりが窓 `(fromMs, nowMs]` に入る足（`runTick()` の `closedOnly`）。
+      // 始まりで言えば `fromMs − 1 分` より後なので、取りに行く範囲はそこから始める。
+      // 起点は `runTick()` と同じ関数で決める（24 時間より前へは遡らない）。改訂前は切り詰める前の
+      // `lastTickAt` から取りに行っており、1 日より長く止まった後は、判定の窓に入る前日ぶんの足を
+      // 取らずに、使わない古い日の足を取っていた。
+      const { fromMs } = tickWindowFromMs(tickFrom, nowMs);
+      const r = await this.fetchCandlesTracked(pair, fromMs - ONE_MIN_MS, nowMs);
       if (!r.success) {
         // 失敗しても**ここでの扱いは変えない**——warn に落として次のペアへ進み、この後
         // lastTickAt を現在時刻へ進めるので、失敗した窓は二度と取りに行かない。互換ルートは
@@ -469,6 +475,7 @@ export class SessionStore {
         {
           candles: r.data,
           nowMs,
+          closedOnly: true,
           pair,
           feeRate: this.feeRate,
           logger: this.logger,

@@ -217,9 +217,138 @@ describe("SessionStore.tick", () => {
     );
     await store.tick(T0 + 2 * MIN);
     await store.tick(T0 + 4 * MIN);
-    expect(fetched).toEqual([["btc_jpy", T0 + 2 * MIN, T0 + 4 * MIN]]);
+    // 取りに行くのは「窓の起点の 1 分前」から（終わりが窓に入る足は、始まりが 1 分前まであり得る）。
+    expect(fetched).toEqual([["btc_jpy", T0 + MIN, T0 + 4 * MIN]]);
     expect(activeOrders(store.state())).toHaveLength(0);
     expect(warnings).toHaveLength(1);
+  });
+});
+
+/**
+ * market モードの tick は**閉じた足だけ**で判定し、足を取りに行く範囲を判定の窓に揃える
+ * （`docs/fidelity.md` の「指値の約定価格」節と「公開 Candlestick の消費」節）。
+ */
+describe("SessionStore.tick は閉じた足だけで判定する", () => {
+  /** 公開 API のように、要求された範囲に始まりが入る足を、まだ閉じていないものも含めて返す。 */
+  function liveCandles(candlesAt: (nowMs: number) => ReturnType<typeof candle>[]) {
+    let nowMs = T0;
+    const fetchCandles: FetchCandles = async (_pair, fromMs, toMs) => ({
+      success: true,
+      data: candlesAt(nowMs).filter((c) => c.timestamp >= fromMs && c.timestamp <= toMs),
+    });
+    return { fetchCandles, setNow: (ms: number) => (nowMs = ms), now: () => nowMs };
+  }
+
+  /**
+   * レビューで見つかった取りこぼしの再現。T0+5 秒に指値を置く。T0+1 分の足は、始まって 10 秒の
+   * 時点では安値が指値に届かず、その後 T0+1 分 30 秒に指値を割って T0+2 分に閉じる。
+   * 改訂前は、進行中の足を一度見たきりにして、何度照会しても約定しなかった。
+   */
+  it("進行中に一度見た足でも、閉じた後に安値が指値を割っていれば約定する", async () => {
+    const live = liveCandles((nowMs) => [
+      // T0+1 分の足: T0+1 分 30 秒より前は安値 105、その後は 50。
+      candle(T0 + MIN, 110, 110, nowMs < T0 + MIN + 30_000 ? 105 : 50, 105),
+      candle(T0 + 2 * MIN, 110, 110, 105, 105),
+    ]);
+    const orderedAt = new Date(T0 + 5_000).toISOString();
+    const store = new SessionStore(
+      buildState({
+        lastTickAt: orderedAt,
+        orders: [
+          buildOrder({
+            id: "1",
+            side: "buy",
+            price: 100,
+            startAmount: 1,
+            orderedAt,
+            updatedAt: orderedAt,
+          }),
+        ],
+      }),
+      {
+        path: null,
+        fillMode: "market",
+        feeRate: 0,
+        fetchCandles: live.fetchCandles,
+        now: live.now,
+      },
+    );
+
+    live.setNow(T0 + MIN + 10_000);
+    await store.tick();
+    expect(activeOrders(store.state())).toHaveLength(1);
+
+    live.setNow(T0 + 2 * MIN + 10_000);
+    await store.tick();
+    expect(activeOrders(store.state())).toHaveLength(0);
+    expect(store.state().trades).toHaveLength(1);
+    // 約定時刻は足の終わり（いまより先にはならない）。
+    expect(store.state().trades[0]?.executedAt).toBe(new Date(T0 + 2 * MIN).toISOString());
+  });
+
+  it("毎秒 tick しても、足が閉じた後の最初の tick で約定する", async () => {
+    const live = liveCandles((nowMs) => [
+      candle(T0 + MIN, 110, 110, nowMs < T0 + MIN + 45_000 ? 105 : 50, 105),
+    ]);
+    const orderedAt = new Date(T0 + 5_000).toISOString();
+    const store = new SessionStore(
+      buildState({
+        lastTickAt: orderedAt,
+        orders: [
+          buildOrder({
+            id: "1",
+            side: "buy",
+            price: 100,
+            startAmount: 1,
+            orderedAt,
+            updatedAt: orderedAt,
+          }),
+        ],
+      }),
+      {
+        path: null,
+        fillMode: "market",
+        feeRate: 0,
+        fetchCandles: live.fetchCandles,
+        now: live.now,
+      },
+    );
+    let filledAt: number | null = null;
+    for (let ms = T0 + 6_000; ms <= T0 + 2 * MIN + 5_000; ms += 1_000) {
+      live.setNow(ms);
+      await store.tick();
+      if (filledAt === null && store.state().trades.length > 0) filledAt = ms;
+    }
+    expect(filledAt).toBe(T0 + 2 * MIN);
+    expect(store.state().trades).toHaveLength(1);
+  });
+
+  /**
+   * 1 日より長く止まった後は、判定の窓（直近 24 時間）に揃えて取りに行く。改訂前は切り詰める
+   * 前の `lastTickAt` から取りに行き、窓に入る足を取らずに、使わない古い日の足を取っていた。
+   */
+  it("1 日より長く止まった後は、直近 24 時間（と 1 分）だけを取りに行く", async () => {
+    const DAY = 24 * 60 * MIN;
+    const fetched: Array<[number, number]> = [];
+    const store = new SessionStore(
+      buildState({
+        lastTickAt: new Date(T0).toISOString(),
+        orders: [buildOrder({ id: "1", side: "buy", price: 100, startAmount: 1 })],
+      }),
+      {
+        path: null,
+        fillMode: "market",
+        feeRate: 0,
+        fetchCandles: async (_pair, fromMs, toMs) => {
+          fetched.push([fromMs, toMs]);
+          // 窓に入る足（12 時間前に始まった足）で約定する。
+          return { success: true, data: [candle(T0 + 3 * DAY - DAY / 2, 110, 110, 50, 105)] };
+        },
+      },
+    );
+    await store.tick(T0 + 3 * DAY);
+    expect(fetched).toEqual([[T0 + 2 * DAY - MIN, T0 + 3 * DAY]]);
+    expect(store.state().trades).toHaveLength(1);
   });
 });
 
@@ -271,7 +400,8 @@ describe("SessionStore.now", () => {
       { path: null, fillMode: "market", fetchCandles, feeRate: 0, now: () => T0 + 2 * MIN },
     );
     await store.tick();
-    expect(calls).toEqual([[T0, T0 + 2 * MIN]]);
+    // 取りに行く範囲は、窓の起点（lastTickAt）の 1 分前から now まで。
+    expect(calls).toEqual([[T0 - MIN, T0 + 2 * MIN]]);
     expect(store.state().trades).toHaveLength(1);
     expect(store.state().lastTickAt).toBe(new Date(T0 + 2 * MIN).toISOString());
   });
@@ -887,10 +1017,11 @@ describe("SessionStore の足の取得の健全性", () => {
     await store.tick(T0 + 2 * MIN);
     expect(store.state().lastTickAt).toBe(new Date(T0 + 2 * MIN).toISOString());
     await store.tick(T0 + 3 * MIN);
-    // 2 回目の起点は 1 回目の終端。失敗した窓 (T0, T0+2MIN) は取り直さない。
+    // 2 回目の窓の起点は 1 回目の終端（取りに行く範囲はその 1 分前から）。失敗した窓
+    // (T0, T0+2MIN] に閉じた足は取り直さない。
     expect(fetched).toEqual([
-      [T0, T0 + 2 * MIN],
-      [T0 + 2 * MIN, T0 + 3 * MIN],
+      [T0 - MIN, T0 + 2 * MIN],
+      [T0 + MIN, T0 + 3 * MIN],
     ]);
     expect(activeOrders(store.state())).toHaveLength(1);
   });

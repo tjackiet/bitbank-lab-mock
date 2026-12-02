@@ -20,25 +20,34 @@ export type Candle = {
 /** JS の `Date` が表現できるエポックミリ秒の上限（下限はこの符号反転）。 */
 const MAX_EPOCH_MS = 8_640_000_000_000_000;
 
-/** 日付の切り出しに使う JST のオフセット（`ymdJst`）。足の timestamp の上限にも効く。 */
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+/**
+ * 足の timestamp の上限に取る余裕（9 時間）。
+ *
+ * かつては足の日付を JST で切っており（`ms + 9 時間` を `Date` に渡していた）、その加算で
+ * `Date` の範囲を出ないための余裕だった。**日付は UTC で切るように改めた**（下の `ymdUtc()`）ので
+ * いま必要な余裕は `applyFill` の 1 分だけだが、受け付ける timestamp の範囲（`docs/fidelity.md` の
+ * 「control の fill / tick 検証」節）を変えないために、幅は 9 時間のまま残す。
+ */
+const TIMESTAMP_HEADROOM_MS = 9 * 60 * 60 * 1000;
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 1 回の取得で問い合わせる日数の上限。`SessionStore.tick()` の窓は 24 時間と 1 分で、UTC の
+ * 日付に直すと最大 3 日に掛かる。それより広い範囲は呼び出し側の誤りなので、外へ出ずに断る
+ * （時刻の取り違えで何年ぶんも問い合わせ続けないため）。
+ */
+const MAX_FETCH_DAYS = 3;
 
 /**
  * 足の `timestamp`（および `lastTickAt` に残る時刻）として使える値か。`Date` の表現範囲
  * から下流の加算分を引いた範囲（`-MAX_EPOCH_MS <= timestamp <= MAX_EPOCH_MS −
- * JST_OFFSET_MS`）に収まること。
+ * TIMESTAMP_HEADROOM_MS`）に収まること。
  *
  * 上側に余裕を取るのは、受け取った timestamp がそのまま下流で足し算されるため。
- * 足し先は 2 つあり、大きいほうの JST オフセット（9 時間）を引く。
- *
- * - `applyFill` の `new Date(candle.timestamp + 1 分).toISOString()` と `runTick` の
- *   `new Date(nowMs).toISOString()`: `Date` の範囲外だと `RangeError` になり、
- *   `POST /_control/tick` が 500 を返す
- * - `ymdJst` の `new Date(ms + JST_OFFSET_MS)`: `POST /_control/tick` が受けた
- *   timestamp は `lastTickAt` として残り、`BITBANK_MOCK_FILL_MODE=market` の
- *   `SessionStore.tick()` がそれを足の取得範囲の起点に使う。範囲外だと `Invalid Date`
- *   になり、`getUTCFullYear()` 等が `NaN` を返して日付が `NaNNaNNaN` の URL になる
- *   （例外にはならず、足の取得が毎回失敗し続ける）
+ * `applyFill` の `new Date(candle.timestamp + 1 分).toISOString()` と `runTick` の
+ * `new Date(nowMs).toISOString()` は、`Date` の範囲外だと `RangeError` になり、
+ * `POST /_control/tick` が 500 を返す。余裕の幅（9 時間）の由来は `TIMESTAMP_HEADROOM_MS`。
  *
  * 下限そのものは `Date` として有効で、下流の加算でも範囲を出ないので、範囲は非対称。
  *
@@ -48,7 +57,7 @@ const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
  */
 export function isValidCandleTimestamp(timestamp: number): boolean {
   if (!Number.isFinite(timestamp)) return false;
-  return timestamp >= -MAX_EPOCH_MS && timestamp <= MAX_EPOCH_MS - JST_OFFSET_MS;
+  return timestamp >= -MAX_EPOCH_MS && timestamp <= MAX_EPOCH_MS - TIMESTAMP_HEADROOM_MS;
 }
 
 /**
@@ -102,8 +111,19 @@ const CANDLE_TYPE = "1min";
 
 const DEFAULT_BASE_URL = "https://public.bitbank.cc";
 
-function ymdJst(ms: number): string {
-  const d = new Date(ms + JST_OFFSET_MS);
+/**
+ * 公開 API の `candlestick/1min/{YYYYMMDD}` に渡す日付。**UTC の日付で切る。**
+ *
+ * 実 API で確かめた（2026-12-02、`btc_jpy`）: `20261201` の応答は
+ * `2026-12-01T00:00:00Z` から `23:59:00Z` までの 1,440 本で、UTC ではまだ来ていない日付
+ * （`20261205`）は `{"success":0,"data":{"code":10000}}` だった。
+ *
+ * **改訂前は JST の日付で切っていた。** JST 0:00〜9:00（UTC 15:00〜24:00）の間は UTC でまだ
+ * 来ていない翌日を要求することになり、その 9 時間は足の取得が毎回失敗していた
+ * （指値は約定せず、成行は `70001`。`docs/fidelity.md` の「公開 Candlestick の消費」節）。
+ */
+function ymdUtc(ms: number): string {
+  const d = new Date(ms);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, "0");
   const day = String(d.getUTCDate()).padStart(2, "0");
@@ -119,9 +139,25 @@ export function defaultFetchCandles(opts: CandlesOptions = {}): FetchCandles {
   const baseUrl = opts.baseUrl ?? process.env.BITBANK_PUBLIC_BASE_URL ?? DEFAULT_BASE_URL;
   const fetchImpl: FetchImpl = opts.fetchImpl ?? (undiciFetch as unknown as FetchImpl);
   return async (pair, fromMs, toMs) => {
-    const dates = new Set<string>([ymdJst(fromMs), ymdJst(toMs)]);
+    // 範囲が `Date` として読めなければ外へ出ない（`NaNNaNNaN` の日付で問い合わせない）。
+    // 呼び出し側（`SessionStore`）は有限の範囲しか渡さないが、状態ファイル由来の時刻から
+    // 範囲を作る経路なので、ここでも守る。
+    if (!isValidCandleTimestamp(fromMs) || !isValidCandleTimestamp(toMs) || fromMs > toMs) {
+      return { success: false, error: "candles invalid range" };
+    }
+    // **範囲に掛かる UTC の日付をすべて取る。** 改訂前は両端の 2 日だけを取っていたので、
+    // 範囲が 3 日以上に掛かると間の日が丸ごと抜けていた。
+    const dates: string[] = [];
+    const firstDay = Math.floor(fromMs / ONE_DAY_MS);
+    const lastDay = Math.floor(toMs / ONE_DAY_MS);
+    if (lastDay - firstDay + 1 > MAX_FETCH_DAYS) {
+      return { success: false, error: "candles range too wide" };
+    }
+    for (let day = firstDay; day <= lastDay; day++) {
+      dates.push(ymdUtc(day * ONE_DAY_MS));
+    }
     const all: Candle[] = [];
-    for (const d of [...dates].sort()) {
+    for (const d of dates) {
       const r = await fetchOneDay(fetchImpl, baseUrl, pair, d);
       if (!r.success) return r;
       for (const c of r.data) {
@@ -133,7 +169,7 @@ export function defaultFetchCandles(opts: CandlesOptions = {}): FetchCandles {
 }
 
 /**
- * 1 日（`dateStr` の JST 日付）ぶんのロウソク足を取り、`Candle[]` に直す。
+ * 1 日（`dateStr` の UTC の日付）ぶんのロウソク足を取り、`Candle[]` に直す。
  *
  * 失敗は 4 通り——HTTP のエラー、封筒が `success: 1` でない、スキーマ不一致、要求した種類の
  * 足が取れない（`pickCandlestick`）——だが、**どれも throw せず `Result` の失敗で返す**。
@@ -149,7 +185,7 @@ async function fetchOneDay(
   // 脱出し、`?` / `#` が以降をクエリ・フラグメントに変えてしまう。1 セグメントとして
   // エンコードして、区切り文字も制御文字も文字そのものとして送る。
   // 入口（src/engine/state.ts の pairAssets）でも文字種を弾いているが、engine を直接
-  // 呼ぶ経路に備えてここでも守る。dateStr は ymdJst が作る数字だけなのでそのまま。
+  // 呼ぶ経路に備えてここでも守る。dateStr は ymdUtc が作る数字だけなのでそのまま。
   const url = `${baseUrl}/${encodeURIComponent(pair)}/candlestick/${CANDLE_TYPE}/${dateStr}`;
   try {
     const res = await fetchImpl(url);

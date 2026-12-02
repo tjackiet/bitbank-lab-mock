@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunTickOptions } from "../../src/engine/match.ts";
-import { applyFill, runTick } from "../../src/engine/match.ts";
+import { applyFill, runTick, tickWindowFromMs } from "../../src/engine/match.ts";
 import type { PaperState } from "../../src/engine/state.ts";
 import { activeOrders } from "../../src/engine/state.ts";
 import type { Logger } from "../../src/engine/types.ts";
@@ -279,5 +279,126 @@ describe("runTick fill judgment", () => {
     if (r.success) return;
     expect(r.error).toBe("INVALID_CANDLE");
     expect(activeOrders(state)).toHaveLength(1);
+  });
+});
+
+/**
+ * `closedOnly`: **閉じた足だけ**で判定する（market モードの `SessionStore.tick()` が使う）。
+ * 窓は足の終わり（`timestamp + 1 分`）で切る——`(起点, nowMs]` に終わりが入る足だけを見る。
+ *
+ * 改訂前は market モードでも足の始まりで窓を切っていたので、公開 API が返す進行中の足を
+ * その時点の安値・高値で一度だけ判定し、次の tick からは対象外にしていた（始まりが前回の
+ * tick より前になるため）。足が閉じるまでの値動きは取りこぼしていた
+ * （`docs/fidelity.md` の「指値の約定価格」節）。
+ */
+describe("runTick closedOnly（閉じた足だけで判定する）", () => {
+  const order = () => buildOrder({ side: "buy", price: 100, startAmount: 1 });
+  const hit = (ts: number) => candle(ts, 110, 110, 50, 105);
+
+  it("まだ閉じていない足は判定しない", () => {
+    const state = buildState({ lastTickAt: new Date(T0).toISOString(), orders: [order()] });
+    // T0+1 分に始まった足は T0+2 分に閉じる。T0+1 分 30 秒の時点ではまだ進行中。
+    const r = tickOk(state, {
+      candles: [hit(T0 + MIN)],
+      nowMs: T0 + MIN + 30_000,
+      closedOnly: true,
+      feeRate: 0,
+    });
+    expect(r.filled).toHaveLength(0);
+    expect(activeOrders(r.state)).toHaveLength(1);
+  });
+
+  it("前回の tick で進行中だった足を、閉じた後の tick で判定する", () => {
+    const state = buildState({ lastTickAt: new Date(T0).toISOString(), orders: [order()] });
+    // 1 回目: 足は進行中で、安値はまだ指値に届いていない（公開 API はこの形を返す）。
+    const first = tickOk(state, {
+      candles: [candle(T0 + MIN, 110, 110, 105, 105)],
+      nowMs: T0 + MIN + 10_000,
+      closedOnly: true,
+      feeRate: 0,
+    });
+    expect(first.filled).toHaveLength(0);
+    // 2 回目: 同じ足が閉じ、安値は指値を割っている。始まりは前回の tick より前だが、
+    // 終わりが窓に入るので判定する。
+    const second = tickOk(first.state, {
+      candles: [hit(T0 + MIN)],
+      nowMs: T0 + 2 * MIN + 10_000,
+      closedOnly: true,
+      feeRate: 0,
+    });
+    expect(second.filled).toHaveLength(1);
+    // 約定時刻は足の終わり。いまより先の時刻にはならない。
+    expect(second.filled[0].executedAt).toBe(new Date(T0 + 2 * MIN).toISOString());
+  });
+
+  it("閉じた足は一度しか判定しない（終わりが前回の tick 以前なら見ない）", () => {
+    // 足は T0+2 分に閉じた。前回の tick は T0+2 分ちょうど（その tick で判定済み）。
+    const state = buildState({
+      lastTickAt: new Date(T0 + 2 * MIN).toISOString(),
+      orders: [order()],
+    });
+    const r = tickOk(state, {
+      candles: [hit(T0 + MIN)],
+      nowMs: T0 + 3 * MIN,
+      closedOnly: true,
+      feeRate: 0,
+    });
+    expect(r.filled).toHaveLength(0);
+  });
+
+  it("窓の境界: 終わりが nowMs ちょうどの足は見て、起点ちょうどの足は見ない", () => {
+    const at = (lastTickAt: number, nowMs: number) =>
+      tickOk(buildState({ lastTickAt: new Date(lastTickAt).toISOString(), orders: [order()] }), {
+        candles: [hit(T0 + MIN)],
+        nowMs,
+        closedOnly: true,
+        feeRate: 0,
+      }).filled.length;
+    // 足の終わりは T0+2 分。
+    expect(at(T0, T0 + 2 * MIN)).toBe(1);
+    expect(at(T0, T0 + 2 * MIN - 1)).toBe(0);
+    expect(at(T0 + 2 * MIN - 1, T0 + 3 * MIN)).toBe(1);
+    expect(at(T0 + 2 * MIN, T0 + 3 * MIN)).toBe(0);
+  });
+
+  it("既定（closedOnly なし）は今までどおり、足の始まりで窓を切る", () => {
+    // `POST /_control/tick` の形: いまの時刻から始まる足を 1 本渡して、その足で約定させる。
+    const state = buildState({ lastTickAt: new Date(T0).toISOString(), orders: [order()] });
+    const r = tickOk(state, { candles: [hit(T0 + MIN)], nowMs: T0 + MIN, feeRate: 0 });
+    expect(r.filled).toHaveLength(1);
+  });
+});
+
+describe("tickWindowFromMs", () => {
+  const DAY = 24 * 60 * MIN;
+
+  it("前回の tick の時刻から始める", () => {
+    expect(tickWindowFromMs(new Date(T0).toISOString(), T0 + 5 * MIN)).toEqual({
+      fromMs: T0,
+      clamped: false,
+    });
+  });
+
+  it("24 時間より前へは遡らない", () => {
+    expect(tickWindowFromMs(new Date(T0).toISOString(), T0 + DAY)).toEqual({
+      fromMs: T0,
+      clamped: false,
+    });
+    expect(tickWindowFromMs(new Date(T0).toISOString(), T0 + 3 * DAY)).toEqual({
+      fromMs: T0 + 2 * DAY,
+      clamped: true,
+    });
+  });
+
+  it("lastTickAt が先にあるときは nowMs（窓は空）", () => {
+    expect(tickWindowFromMs(new Date(T0 + 5 * MIN).toISOString(), T0)).toEqual({
+      fromMs: T0,
+      clamped: false,
+    });
+  });
+
+  // 状態ファイル由来の文字列なので、読めない値でも窓を NaN にしない。
+  it("lastTickAt が日時として読めないときは 24 時間前から", () => {
+    expect(tickWindowFromMs("not-a-date", T0)).toEqual({ fromMs: T0 - DAY, clamped: false });
   });
 });

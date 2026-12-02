@@ -10,8 +10,32 @@ import {
 import { fillOrder } from "./transitions.ts";
 import { type Logger, noopLogger, type Result } from "./types.ts";
 
-const ONE_MIN_MS = 60_000;
-const MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+/** 1 分足の長さ。足の `timestamp` は始まりの時刻なので、閉じるのは `timestamp + ONE_MIN_MS`。 */
+export const ONE_MIN_MS = 60_000;
+/** 1 回の tick で遡る上限。これより前の足は見ない。 */
+export const MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 約定を判定する窓の起点（エポックミリ秒）。前回の tick の時刻（`lastTickAt`）から始め、
+ * 24 時間より前へは遡らない。
+ *
+ * `runTick()` と、足を取りに行く範囲を決める `SessionStore.tick()` が同じ起点を使う
+ * （別々に計算すると、判定する窓と取りに行く範囲がずれる。改訂前は取得の側だけが
+ * 切り詰める前の `lastTickAt` を使っていた）。
+ *
+ * `lastTickAt` が日時として読めないときは、24 時間前から始める。状態ファイル由来の文字列
+ * なので、読めない値でも窓が無限に広がったり `NaN` のまま比較されたりしないようにする。
+ * `lastTickAt` が `nowMs` より先にあるときは `nowMs` を返す（窓は空になる）。
+ */
+export function tickWindowFromMs(
+  lastTickAt: string,
+  nowMs: number,
+): { fromMs: number; clamped: boolean } {
+  const lastMs = Date.parse(lastTickAt);
+  if (Number.isNaN(lastMs)) return { fromMs: nowMs - MAX_LOOKBACK_MS, clamped: false };
+  if (nowMs - lastMs > MAX_LOOKBACK_MS) return { fromMs: nowMs - MAX_LOOKBACK_MS, clamped: true };
+  return { fromMs: Math.min(lastMs, nowMs), clamped: false };
+}
 
 /**
  * active な注文へ 1 本の足で全量約定を適用する。**失敗は throw せず `Result` で返す。**
@@ -64,6 +88,19 @@ export function applyFill(
 export type RunTickOptions = {
   candles: Candle[];
   nowMs: number;
+  /**
+   * **閉じた足だけで判定するか。** 既定は偽（`POST /_control/tick` が渡す合成の足のための形）。
+   *
+   * - 偽: 足の**始まり**が窓 `[起点, nowMs]` に入るものを見る。`POST /_control/tick` は
+   *   「いまの時刻から始まる足」を 1 本渡して、その足で約定させる
+   * - 真: 足の**終わり**（`timestamp + 1 分`）が窓 `(起点, nowMs]` に入るものだけを見る。
+   *   market モードの `SessionStore.tick()` が使う。公開 API はまだ閉じていない足も返すので、
+   *   始まりで窓を切ると、**進行中の足をその時点の安値・高値で一度だけ判定し、次の tick からは
+   *   対象外にしてしまう**（始まりが前回の tick より前になるため）。改訂前はそうなっており、
+   *   足が閉じるまでの値動きを取りこぼしていた（`docs/fidelity.md` の「指値の約定価格」節）。
+   *   終わりで切れば、どの足も閉じてから一度だけ判定される
+   */
+  closedOnly?: boolean;
   pair?: string;
   feeRate?: number;
   logger?: Logger;
@@ -83,19 +120,25 @@ export function runTick(state: PaperState, opts: RunTickOptions): Result<RunTick
   const feeRate = opts.feeRate ?? DEFAULT_TAKER_FEE_RATE;
   const logger = opts.logger ?? noopLogger;
   const newLastTickAt = new Date(nowMs).toISOString();
-  let fromMs = Math.min(Date.parse(state.lastTickAt), nowMs);
-  if (nowMs - fromMs > MAX_LOOKBACK_MS) {
+  const { fromMs, clamped } = tickWindowFromMs(state.lastTickAt, nowMs);
+  if (clamped) {
     // `lastTickAt` は state ファイル由来の任意の文字列で、`Date.parse` は
     // `"Jan 1 2020 (\n...)"` のような改行入りの表記も解釈する。ログには生の値を出さない
     // （src/store/session.ts・src/engine/persist.ts の warn と同じ扱い）。
     logger.warn(`gap > 24h; limiting to last 24h (lastTickAt=${JSON.stringify(state.lastTickAt)})`);
-    fromMs = nowMs - MAX_LOOKBACK_MS;
   }
   let working: PaperState = { ...state };
   const filled: TradeRecord[] = [];
   const sorted = [...candles].sort((a, b) => a.timestamp - b.timestamp);
   for (const candle of sorted) {
-    if (candle.timestamp < fromMs || candle.timestamp > nowMs) continue;
+    if (opts.closedOnly) {
+      // 終わりが窓 `(fromMs, nowMs]` に入る足だけを見る。前回の tick までに閉じた足は判定済み、
+      // まだ閉じていない足は次以降の tick に回す。
+      const closedAt = candle.timestamp + ONE_MIN_MS;
+      if (closedAt <= fromMs || closedAt > nowMs) continue;
+    } else if (candle.timestamp < fromMs || candle.timestamp > nowMs) {
+      continue;
+    }
     const orders = working.orders.filter(
       (o) =>
         (o.status === "UNFILLED" || o.status === "PARTIALLY_FILLED") &&

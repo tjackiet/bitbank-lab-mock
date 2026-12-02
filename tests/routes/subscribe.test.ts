@@ -30,13 +30,13 @@ describe("GET /v1/user/subscribe", () => {
 
   it("market モードでも約定を進めない（状態を読まないので tick を通らない）", async () => {
     const nowMs = Date.now();
-    const from = new Date(nowMs - 60_000).toISOString();
+    const from = new Date(nowMs - 120_000).toISOString();
     const state = buildState({
       lastTickAt: from,
       orders: [buildOrder({ price: 5_000_000, orderedAt: from, updatedAt: from })],
     });
     const candles = {
-      btc_jpy: [candle(nowMs - 30_000, 5_000_000, 5_000_000, 4_900_000, 4_950_000)],
+      btc_jpy: [candle(nowMs - 90_000, 5_000_000, 5_000_000, 4_900_000, 4_950_000)],
     };
     const { fastify, store } = await build(state, candles, { fillMode: "market" });
     await fastify.inject({ method: "GET", url: "/v1/user/subscribe" });
