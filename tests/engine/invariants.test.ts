@@ -146,7 +146,7 @@ describe("invariants", () => {
     expect(invariantViolations(state).some((v) => v.includes("has no order"))).toBe(true);
   });
 
-  // 不変量 6 は資産キーで残高と拘束を引く。素の {} だと `constructor` という資産名で
+  // 不変量 6 は資産キーで残高とロックを引く。素の {} だと `constructor` という資産名で
   // Object.prototype の継承値を掴み、比較が NaN になって違反を取りこぼしていた。
   // 読み込み時の fail-closed がこの 1 資産だけ素通りするので、明示ケースで固定する。
   it("flags locked over balance for an asset named like an Object.prototype key", () => {
@@ -281,7 +281,7 @@ describe("invariants", () => {
           maxLength: 40,
         }),
         (ops) => {
-          // 数量を 8192 以上まで広げたので、残高も 40 操作ぶんの拘束（買いは
+          // 数量を 8192 以上まで広げたので、残高も 40 操作ぶんのロック（買いは
           // 1200 * 8200 ≒ 1e7 / 件）を飲み込める大きさにする。足りないと placeOrder が
           // INSUFFICIENT_FUNDS で断って、大きい数量の注文が 1 件も作られない。
           let state = buildState({ balances: { jpy: 10_000_000_000, btc: 1_000_000 } });

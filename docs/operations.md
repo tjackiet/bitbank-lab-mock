@@ -15,7 +15,7 @@ BITBANK_MOCK_CONTROL=1 npm run dev
 
 ## 再現シナリオ
 
-[`examples/scenario-basic.sh`](../examples/scenario-basic.sh) は、発注、残高の拘束、control からの約定、残高の減少を順に実行し、後半で private stream の refuse、disconnect、切断中の発注と照合、accept を確かめます。
+[`examples/scenario-basic.sh`](../examples/scenario-basic.sh) は、発注、残高のロック、control からの約定、残高の減少を順に実行し、後半で private stream の refuse、disconnect、切断中の発注と照合、accept を確かめます。
 
 ```bash
 BITBANK_MOCK_CONTROL=1 npm run dev

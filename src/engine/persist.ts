@@ -218,7 +218,7 @@ export function defaultStatePath(sessionId: string, env: NodeJS.ProcessEnv = pro
 
 export type LoadStateOptions = {
   /**
-   * 不変量 6（拘束は残高を超えない）の判定に使う手数料率。買いの拘束額は手数料込みなので、
+   * 不変量 6（ロックは残高を超えない）の判定に使う手数料率。買いのロック額は手数料込みなので、
    * SessionStore が使う値と揃えないと境界の注文で判定がずれる。既定は公称テイカー手数料。
    */
   feeRate?: number;

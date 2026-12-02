@@ -371,7 +371,7 @@ describe("POST /v1/user/spot/order", () => {
    * **`price` を守っているのは `placeOrder` の `refPrice <= 0` 1 行だけである。**
    * `src/schemas/requests.ts` は `amount` に `refine((n) => n > 0)` を持つのに
    * `price` には持たないので（`price: numStr.optional()`）、0 はスキーマを素通りする。
-   * その 1 行を `< 0` に変えると**価格 0 の注文が `success: 1` で通り、拘束額も 0 になる**
+   * その 1 行を `< 0` に変えると**価格 0 の注文が `success: 1` で通り、ロック額も 0 になる**
    * ——それでも 458 件が 1 件も落ちなかった（隔離コピーで実測）。
    *
    * 欠落（`30012` / `30001`）とは別のコードになることも併せて見る。0 を「未指定」と
@@ -737,7 +737,7 @@ describe("発注停止のペア", () => {
 describe("同時未約定注文の上限", () => {
   const build = setupBuildTestServer();
 
-  /** 上限を数えるぶんの残高を持つ状態。1 本 0.001 btc × 5,000,000 円 ≒ 5,006 円の拘束。 */
+  /** 上限を数えるぶんの残高を持つ状態。1 本 0.001 btc × 5,000,000 円 ≒ 5,006 円のロック。 */
   const richState = () => buildState({ balances: { jpy: 10_000_000, btc: 100 } });
 
   const place = (fastify: Awaited<ReturnType<typeof build>>["fastify"], price = 5_000_000) =>

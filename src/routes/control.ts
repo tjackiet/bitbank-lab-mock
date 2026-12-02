@@ -527,13 +527,13 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
    *
    * 受け付けるのは `UNFILLED` と `INACTIVE` だけで、どの状態を受けるかは `rejectOrder()` が
    * 決める（ここで同じ集合を持ち直さない）。部分約定済みの注文を断るのは不変量 2
-   * （`REJECTED` の約定量は 0）のため。拘束は active な注文から計算するので、`REJECTED` に
+   * （`REJECTED` の約定量は 0）のため。ロックは active な注文から計算するので、`REJECTED` に
    * した時点で外れる。
    *
    * - 存在しない: 404 `ORDER_NOT_FOUND`
    * - 受け付けない状態: 409 `ORDER_NOT_ACTIVE`（`status` を添える）
    *
-   * private stream には、状態の差から `REJECTED` の `spot_order` と拘束が外れた資産の
+   * private stream には、状態の差から `REJECTED` の `spot_order` とロックが外れた資産の
    * `asset_update` が流れる（公式の stream の status の列挙には `REJECTED` が無い。
    * `docs/fidelity.md` の「private stream の注文ペイロード」節）。
    */

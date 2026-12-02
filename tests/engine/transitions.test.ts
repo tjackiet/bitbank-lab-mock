@@ -103,7 +103,7 @@ describe("placeOrder", () => {
   });
 
   it("売りは数量ちょうどの base 残高で通り、足りなければ断る", () => {
-    // 売りが拘束するのは base の数量そのもの（`need = input.amount`）。
+    // 売りがロックするのは base の数量そのもの（`need = input.amount`）。
     const placeWithBtc = (btc: number) =>
       placeOrder(
         buildState({ balances: { jpy: 0, btc } }),

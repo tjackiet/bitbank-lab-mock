@@ -432,7 +432,7 @@ describe("/_control routes", () => {
       return assets.find((a) => a.asset === "jpy")?.locked_amount;
     }
 
-    it("UNFILLED の注文を REJECTED にし、GET order と同じ注文を素の JSON で返す。拘束が外れる", async () => {
+    it("UNFILLED の注文を REJECTED にし、GET order と同じ注文を素の JSON で返す。ロックが外れる", async () => {
       const { fastify, store } = await setup();
       const balances = store.state().balances;
       expect(await lockedJpy(fastify)).toBe("5006.0000");
@@ -454,7 +454,7 @@ describe("/_control routes", () => {
       expect(store.state().orders[0]).toMatchObject({ status: "REJECTED", canceledAt: null });
       expect(activeOrders(store.state())).toHaveLength(0);
       expect(store.state().trades).toEqual([]);
-      // 残高は動かさず、拘束だけが外れる（拘束は active な注文から計算する）。
+      // 残高は動かさず、ロックだけが外れる（ロックは active な注文から計算する）。
       expect(store.state().balances).toEqual(balances);
       expect(await lockedJpy(fastify)).toBe("0.0000");
     });

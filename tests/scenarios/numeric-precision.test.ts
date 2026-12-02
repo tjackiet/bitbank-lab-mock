@@ -23,7 +23,7 @@ import { acceptableAverages, KNOWN_BUGS } from "./read-model.ts";
  * - 格子（btc_jpy の数量 `0.0001`）に載った量で部分約定を何十回も重ねる
  * - 大きな数量（`8192` を超えると 1 ulp が `1e-12` を超える）と大きな価格
  * - 桁の境界（数量 4 桁・価格 0 桁のちょうど上下）
- * - 残高・拘束額の切り捨て（`docs/fidelity.md` の「残高の桁」節。正確な値を 0 方向へ）
+ * - 残高・ロック額の切り捨て（`docs/fidelity.md` の「残高の桁」節。正確な値を 0 方向へ）
  *
  * 期待値は `exact-decimal.ts` の bigint で計算し、`src/` の整形関数は使わない。
  * 見つかってまだ直していないずれは `KNOWN_BUGS`（`read-model.ts`）が持つ。
@@ -262,14 +262,14 @@ describe("残量ちょうどの数量指定", () => {
 });
 
 /**
- * 残高と拘束額の切り捨て（`docs/fidelity.md` の「残高の桁」節）。
+ * 残高とロック額の切り捨て（`docs/fidelity.md` の「残高の桁」節）。
  *
  * 初期残高を 15 桁以内の 10 進で置き（倍精度へ往復しても値が変わらない範囲）、指値を何本か
  * 置いて一部を約定させた後、`GET /v1/user/assets` の 3 値を正確な値の切り捨てと比べる。
  * jpy は 1,000 万円未満、btc は 1 万未満に収める——その外は倍精度が小数 8 桁を持てない
  * 大きさで、正確な切り捨てを約束できる範囲の外（`docs/fidelity.md` の同じ節）。
  */
-describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () => {
+describe("残高・ロック額は正確な値を 0 方向へ切り捨てる", () => {
   const orderArb = fc.record({
     side: fc.constantFrom("buy" as const, "sell" as const),
     amount: fc.bigInt({ min: 1n, max: 5_000n }),
@@ -365,7 +365,7 @@ describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () =
                 // free = onhand − locked は文字列どうしで常に成り立つ。
                 expect(got.free, `${asset} free`).toBe(got.onhand - got.locked);
                 const step = fromScaled(1n, digits);
-                // 正確な値が 0 のとき（残高も拘束も無い）は倍精度のずれが起きないので、許さない。
+                // 正確な値が 0 のとき（残高もロックも無い）は倍精度のずれが起きないので、許さない。
                 const near = (x: Units, want: Units, exact: Units) =>
                   x === want ||
                   (KNOWN_BUGS.assetTruncationOffByOne &&
@@ -390,7 +390,7 @@ describe("残高・拘束額は正確な値を 0 方向へ切り捨てる", () =
 });
 
 /**
- * 要求額ちょうどの残高（`docs/fidelity.md` の「拘束額」節）。
+ * 要求額ちょうどの残高（`docs/fidelity.md` の「ロック額」節）。
  *
  * 残高を要求額 `price × amount × 1.0012` の 10 進の値ちょうどに置く（15 桁以内なので倍精度へ
  * 往復しても値は変わらない）。`free_amount` はそれを表示桁へ切り捨てた値を出す。

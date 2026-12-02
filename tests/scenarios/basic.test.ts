@@ -86,10 +86,10 @@ describe("basic scenario: place then control fill", () => {
 });
 
 /**
- * 手数料を含めない拘束額の見積もりと、モックの拘束額が食い違う境界を固定する。
+ * 手数料を含めないロック額の見積もりと、モックのロック額が食い違う境界を固定する。
  *
  * 呼び出し側が `price × size`（手数料なし）で発注可能量を見積もると、モックは
- * `price × amount × (1 + feeRate)` を拘束する（`computeLocked`）ので数字が合わない。そのため
+ * `price × amount × (1 + feeRate)` をロックする（`computeLocked`）ので数字が合わない。そのため
  * **見積もりと口座残高が近いとき、呼び出し側が通ると見た注文をモックが `60001` で断る**。
  *
  * **2026-09-17 に実測して決着した。** 実 API に約定しない指値買いを 1 本置いて
@@ -99,9 +99,9 @@ describe("basic scenario: place then control fill", () => {
  * **したがってモックの `computeLocked()` が正しく、ずれているのは手数料を含めない見積もりの方**で、
  * ここで固定しているのは「現状」ではなく「実 API と一致する挙動」である。
  * **この `60001` は実 API でも起きる**ので、発注可能量の見積もりには手数料ぶんの余白が要る。
- * 数値と留保は `docs/fidelity.md` の「拘束額」節。
+ * 数値と留保は `docs/fidelity.md` の「ロック額」節。
  */
-describe("basic scenario: 手数料を含めない見積もりとモックの拘束額の境界", () => {
+describe("basic scenario: 手数料を含めない見積もりとモックのロック額の境界", () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
     for (const fn of cleanups.splice(0)) await fn();
@@ -157,7 +157,7 @@ describe("basic scenario: 手数料を含めない見積もりとモックの拘
     expect(ng.data.code).toBe(60001);
   });
 
-  // 拘束額そのものにも手数料が乗っている（呼び出し側が assets を読むなら見える差）。
+  // ロック額そのものにも手数料が乗っている（呼び出し側が assets を読むなら見える差）。
   it("locked_amount が price × amount を手数料ぶん上回る", async () => {
     const fastify = await build();
     expect((await place(fastify, "0.1997")).json()).toMatchObject({ success: 1 });

@@ -19,14 +19,14 @@ type StatusKind = "pending" | "active" | "terminal";
  * どの状態がどの分類かを 1 か所で持つ。
  *
  * - `pending`: まだ板に出ていない（`INACTIVE`。逆指値の待機で、このモックでは到達しない）
- * - `active`: 板にあり、約定・取消・拒否の対象になる。残高を拘束するのもこの分類だけ
+ * - `active`: 板にあり、約定・取消・拒否の対象になる。残高をロックするのもこの分類だけ
  * - `terminal`: 以後の遷移で変化しない（不変量 4）
  *
  * **`ORDER_STATUSES` に状態を足したら、ここへ載せるまで typecheck が通らない。**
  * 分類を `isActive()` と `TERMINAL_STATUSES` が別々に並べていたころは、足した状態が
  * どちらにも載らないまま「active でも terminal でもない」へ落ちていた。実測すると
  * `ORDER_STATUSES` に 1 つ足しても typecheck もテスト 437 件も通ってしまい、
- * 拘束（`computeLocked`）からも終端ガード（`transitions.ts` の `ORDER_NOT_ACTIVE`）からも
+ * ロック（`computeLocked`）からも終端ガード（`transitions.ts` の `ORDER_NOT_ACTIVE`）からも
  * 黙って外れる。`Record<OrderStatus, StatusKind>` にすれば漏れは型で落ちる。
  *
  * 網羅を 1 か所で締める発想は `src/server/degraded.ts` の `assertRouteClassified()` と同じ。
@@ -235,9 +235,9 @@ export function amountOf(map: Record<string, number>, asset: string): number {
 }
 
 /**
- * active な注文が拘束している量を資産ごとに集計する。買いは quote を手数料込みの
- * 残量 × 価格で、売りは base を残量で拘束する。成行の買い（`price == null`）と
- * 文字種が不正なペアの注文は拘束に数えない。
+ * active な注文がロックしている量を資産ごとに集計する。買いは quote を手数料込みの
+ * 残量 × 価格で、売りは base を残量でロックする。成行の買い（`price == null`）と
+ * 文字種が不正なペアの注文はロックに数えない。
  *
  * 不変量 6（`locked <= 残高`）の左辺であり、`availableOf()` を通して発注時の
  * 残高ガードにも使う。手数料率は SessionStore が使う値と揃える必要がある。
@@ -265,7 +265,7 @@ export function computeLocked(
   return locked;
 }
 
-/** その資産で新たに発注に使える量（残高 − 拘束）。負になり得る。 */
+/** その資産で新たに発注に使える量（残高 − ロック）。負になり得る。 */
 export function availableOf(
   state: PaperState,
   asset: string,

@@ -67,7 +67,7 @@ const REAL_NOW = Date.parse("2026-06-01T00:00:00.000Z");
 /**
  * 操作の大きさ。
  *
- * **jpy の残高・拘束額が 1,000 万円を超えない範囲に絞っている。** 1,000 万円以上で小数 8 桁
+ * **jpy の残高・ロック額が 1,000 万円を超えない範囲に絞っている。** 1,000 万円以上で小数 8 桁
  * まで値を持つ金額は有効数字が 15 桁を超え、`GET /v1/user/assets` の切り捨てが 1 単位
  * ずれることがある（数値の正確さのテストが別に扱う）。ここでの狙いは口どうし・状態との
  * 整合なので、その境界には踏み込まない。
@@ -284,7 +284,7 @@ function assetMatches(a: Json, m: ExactModel): void {
   if (KNOWN_BUGS.assetTruncationOffByOne) {
     const digits = assetDigits(asset);
     const step = fromScaled(1n, digits);
-    // 正確な値が 0 のとき（残高も拘束も無い）は倍精度のずれが起きないので、許さない。
+    // 正確な値が 0 のとき（残高もロックも無い）は倍精度のずれが起きないので、許さない。
     const exact = { onhand: m.balance(asset), locked: m.locked(asset) };
     for (const key of ["onhand", "locked"] as const) {
       const want = parseDec(expected[`${key}_amount`]);
@@ -337,7 +337,7 @@ async function runOp(h: Harness, op: Op): Promise<void> {
         expect(res.body, `need ${toNumber(need.units)} ${need.asset}`).toEqual(errBody(60001));
         return;
       }
-      // `docs/fidelity.md` の「拘束額」節: 10 進でちょうど等しい残高は、倍精度の要求額が 1 ulp
+      // `docs/fidelity.md` の「ロック額」節: 10 進でちょうど等しい残高は、倍精度の要求額が 1 ulp
       // 大きくなって `60001` で断られることがある（記録した挙動）。そのときはモックも置かない。
       if (need.units === available && res.body.success === 0) {
         expect(res.body).toEqual(errBody(60001));
@@ -613,7 +613,7 @@ async function checkAll(h: Harness): Promise<void> {
     }
   }
 
-  // 6. 資産。モデルの残高と拘束額を 0 方向へ切り捨て、free は差で作る。
+  // 6. 資産。モデルの残高とロック額を 0 方向へ切り捨て、free は差で作る。
   const assetRes = await call(h, "GET", "/v1/user/assets");
   expect(assetRes.body.success).toBe(1);
   const list = (assetRes.body.data as { assets: Json[] }).assets;
@@ -621,7 +621,7 @@ async function checkAll(h: Harness): Promise<void> {
   for (const a of list) {
     assetMatches(a, m);
   }
-  // 残高か拘束を持つ資産は必ず一覧に出る（`docs/fidelity.md` の「assets に出る資産」節）。
+  // 残高かロックを持つ資産は必ず一覧に出る（`docs/fidelity.md` の「assets に出る資産」節）。
   for (const [asset, units] of m.balances) {
     if (units !== 0n || m.locked(asset) !== 0n) expect(listed.has(asset), asset).toBe(true);
   }

@@ -35,7 +35,7 @@ export type PrivateStreamMessage = {
 };
 
 export type StateChangeMessageOptions = {
-  /** 拘束額の計算に使う料率。`SessionStore.feeRate` を渡す（REST の `locked_amount` と揃える）。 */
+  /** ロック額の計算に使う料率。`SessionStore.feeRate` を渡す（REST の `locked_amount` と揃える）。 */
   feeRate: number;
   /** `asset_update` のキーの綴り。 */
   assetKeys: AssetKeyStyle;
@@ -150,7 +150,7 @@ function assetMessages(
   next: PaperState,
   opts: StateChangeMessageOptions,
 ): PrivateStreamMessage[] {
-  // 拘束額は active な注文から計算するので、残高と注文の両方が同じ配列なら資産は動いていない。
+  // ロック額は active な注文から計算するので、残高と注文の両方が同じ配列なら資産は動いていない。
   if (prev.balances === next.balances && prev.orders === next.orders) return [];
   const before = new Map<string, AssetShape>(
     formatAssets(prev, opts.feeRate).assets.map((a) => [a.asset, a]),
@@ -163,7 +163,7 @@ function assetMessages(
     if (old !== undefined && sameJson(formatAssetUpdate(old, opts.assetKeys), now)) continue;
     out.push(message("asset_update", now));
   }
-  // `prev` の一覧にだけあった資産は、残高も拘束も無くなって一覧から外れた。0 として送る
+  // `prev` の一覧にだけあった資産は、残高もロックも無くなって一覧から外れた。0 として送る
   // （もともと 0 だったなら見え方は変わっていないので送らない）。
   for (const old of before.values()) {
     const now = formatAssetUpdate(formatAsset(old.asset, 0, 0), opts.assetKeys);

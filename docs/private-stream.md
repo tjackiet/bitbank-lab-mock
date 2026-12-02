@@ -24,7 +24,7 @@ node -e 'const ws = new WebSocket("ws://127.0.0.1:14000/_stream/private"); ws.on
 | `spot_order_new` | 注文が新しく現れたとき | 注文オブジェクト（REST の注文に `executed_at` と `is_just_triggered` を加えたもの） |
 | `spot_order` | 既にある注文の状態が変わったとき（約定・取消） | 同上 |
 | `spot_trade` | 約定したとき | `trade_history` と同じ約定オブジェクト |
-| `asset_update` | 残高か拘束額が変わったとき | 変わった資産 1 つ（キーは既定で camelCase。`BITBANK_MOCK_STREAM_ASSET_KEYS=snake` で snake_case） |
+| `asset_update` | 残高かロック額が変わったとき | 変わった資産 1 つ（キーは既定で camelCase。`BITBANK_MOCK_STREAM_ASSET_KEYS=snake` で snake_case） |
 
 `spot_order_invalidation` は送りません（発生条件の「マッチングエンジン内の資産不足」がこのモックでは起こり得ないため）。
 

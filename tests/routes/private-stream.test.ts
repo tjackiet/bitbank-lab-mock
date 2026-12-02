@@ -126,7 +126,7 @@ describe("GET /_stream/private", () => {
    * **公式の stream の status の列挙（6 値）に `REJECTED` は無い**ので、公式から外れる値を
    * 送っていることをここで明示しておく（`docs/fidelity.md` の「private stream の注文ペイロード」節）。
    */
-  it("POST /_control/orders/:order_id/reject は REJECTED の spot_order と、拘束が外れた asset_update を送る", async () => {
+  it("POST /_control/orders/:order_id/reject は REJECTED の spot_order と、ロックが外れた asset_update を送る", async () => {
     const { fastify } = await build(buildState(), {}, { fillMode: "manual", controlEnabled: true });
     const { ws, ...rec } = await connectStream(fastify);
     await fastify.inject({ method: "POST", url: "/v1/user/spot/order", payload: LIMIT_BUY });
@@ -152,7 +152,7 @@ describe("GET /_stream/private", () => {
     });
     expect(rest).toEqual(fetched.json().data);
 
-    // 残高は動かず、拘束だけが外れる。
+    // 残高は動かず、ロックだけが外れる。
     expect(rec.messages[1]?.message.params[0]).toMatchObject({
       asset: "jpy",
       lockedAmount: "0.0000",

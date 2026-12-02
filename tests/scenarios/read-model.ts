@@ -157,7 +157,7 @@ export class ExactModel {
     return this.orders.filter((o) => isActiveStatus(o.status));
   }
 
-  /** `docs/fidelity.md` の「拘束額」節: 買いは `price × 残量 × (1 + 手数料率)`、売りは残量。 */
+  /** `docs/fidelity.md` の「ロック額」節: 買いは `price × 残量 × (1 + 手数料率)`、売りは残量。 */
   locked(asset: string): Units {
     let sum = 0n;
     for (const o of this.active()) {

@@ -96,9 +96,9 @@ function replaceOrder(state: PaperState, order: OrderRecord): PaperState {
  *    成行は `marketPrice` が要る（`MARKET_PRICE_REQUIRED`）
  * 5. 残高 — `INSUFFICIENT_FUNDS`
  *
- * 残高の判定は `availableOf`（残高 − 拘束）に対して行い、買いは基準価格 × 数量 ×
+ * 残高の判定は `availableOf`（残高 − ロック）に対して行い、買いは基準価格 × 数量 ×
  * `(1 + feeRate)` を quote に、売りは数量を base に要求する。手数料込みにするのは
- * `computeLocked` の拘束式と同じ基準で見るためで、ここがずれると不変量 6 が破れる。
+ * `computeLocked` のロック式と同じ基準で見るためで、ここがずれると不変量 6 が破れる。
  */
 export function placeOrder(
   state: PaperState,
@@ -126,7 +126,7 @@ export function placeOrder(
       isLimit ? TransitionError.LIMIT_PRICE_REQUIRED : TransitionError.MARKET_PRICE_REQUIRED,
     );
   }
-  // 買いは quote を手数料込みの代金で、売りは base を数量で拘束する（`computeLocked` と同じ式）。
+  // 買いは quote を手数料込みの代金で、売りは base を数量でロックする（`computeLocked` と同じ式）。
   const lockedAsset = input.side === "buy" ? quote : base;
   const need = input.side === "buy" ? refPrice * input.amount * (1 + feeRate) : input.amount;
   if (availableOf(state, lockedAsset, feeRate) < need) {
@@ -165,7 +165,7 @@ export function placeOrder(
  * 部分適用が起きないので不変量 5（trade の合計 == `executedAmount`）を保てる。
  * 残量との差が `AMOUNT_EPS` 以下なら全約定として残量ちょうどに丸め、
  * `FULLY_FILLED` にする（不変量 1・3）。指値では order price より不利な価格を
- * `INVALID_PRICE` で断るので、発注時に拘束した分を超えて使わない（不変量 6）。
+ * `INVALID_PRICE` で断るので、発注時にロックした分を超えて使わない（不変量 6）。
  *
  * 終端・不在の注文、非正や残量超過の量、不正なペアは状態を変えずに失敗を返す。
  */
