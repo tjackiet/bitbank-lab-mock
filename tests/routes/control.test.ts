@@ -1938,6 +1938,67 @@ describe("仮想時計の /_control/", () => {
  * `/_control/faults`（REST の障害注入）の口の形。故障が当たったときの互換ルートの振る舞いは
  * `tests/server/faults.test.ts` が見る。
  */
+// 残高の上限は `src/engine/transitions.ts` の `MAX_QUANTITY`（1e15）。値を直に書くのは、定数を
+// 変えたときに `docs/fidelity.md` との食い違いをここで見つけるため。
+describe("/_control/ の数量・価格・残高の上限", () => {
+  it.each([
+    ["initialJpy", { initialJpy: 2e15 }],
+    ["balances", { balances: { jpy: 0, btc: 2e15 } }],
+    ["balances（レビューで見つかった値）", { balances: { jpy: 0, btc: 1e200 } }],
+  ])(
+    "reset の %s が上限を超えると 400 INVALID_BALANCES で、状態を変えない",
+    async (_name, payload) => {
+      const { fastify, store } = await buildControl();
+      try {
+        const before = store.state();
+        const res = await fastify.inject({ method: "POST", url: "/_control/reset", payload });
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toEqual({ error: "INVALID_BALANCES" });
+        expect(store.state()).toBe(before);
+      } finally {
+        await fastify.close();
+      }
+    },
+  );
+
+  it("reset は上限ちょうどの残高を受け付ける", async () => {
+    const { fastify, store } = await buildControl();
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/reset",
+        payload: { initialJpy: 1e15, balances: { jpy: 1e15 } },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(store.state().balances).toEqual({ jpy: 1e15 });
+    } finally {
+      await fastify.close();
+    }
+  });
+
+  it("fill の代金が上限を超えると 400 INVALID_PRICE で、残高は有限のまま", async () => {
+    const { fastify, store } = await buildControl(
+      buildState({
+        balances: { jpy: 0, btc: 1e8 },
+        orders: [buildOrder({ side: "sell", price: 1, startAmount: 1e8 })],
+      }),
+    );
+    try {
+      const before = store.state();
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/orders/1/fill",
+        payload: { price: 100_000_000 },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({ error: "INVALID_PRICE" });
+      expect(store.state()).toBe(before);
+    } finally {
+      await fastify.close();
+    }
+  });
+});
+
 describe("/_control/faults", () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
@@ -2047,66 +2108,5 @@ describe("/_control/faults", () => {
     const { fastify } = await setup({ controlEnabled: false });
     const res = await fastify.inject({ method: "GET", url: "/_control/faults" });
     expect(res.statusCode).toBe(404);
-  });
-});
-
-// 残高の上限は `src/engine/transitions.ts` の `MAX_QUANTITY`（1e15）。値を直に書くのは、定数を
-// 変えたときに `docs/fidelity.md` との食い違いをここで見つけるため。
-describe("/_control/ の数量・価格・残高の上限", () => {
-  it.each([
-    ["initialJpy", { initialJpy: 2e15 }],
-    ["balances", { balances: { jpy: 0, btc: 2e15 } }],
-    ["balances（レビューで見つかった値）", { balances: { jpy: 0, btc: 1e200 } }],
-  ])(
-    "reset の %s が上限を超えると 400 INVALID_BALANCES で、状態を変えない",
-    async (_name, payload) => {
-      const { fastify, store } = await buildControl();
-      try {
-        const before = store.state();
-        const res = await fastify.inject({ method: "POST", url: "/_control/reset", payload });
-        expect(res.statusCode).toBe(400);
-        expect(res.json()).toEqual({ error: "INVALID_BALANCES" });
-        expect(store.state()).toBe(before);
-      } finally {
-        await fastify.close();
-      }
-    },
-  );
-
-  it("reset は上限ちょうどの残高を受け付ける", async () => {
-    const { fastify, store } = await buildControl();
-    try {
-      const res = await fastify.inject({
-        method: "POST",
-        url: "/_control/reset",
-        payload: { initialJpy: 1e15, balances: { jpy: 1e15 } },
-      });
-      expect(res.statusCode).toBe(200);
-      expect(store.state().balances).toEqual({ jpy: 1e15 });
-    } finally {
-      await fastify.close();
-    }
-  });
-
-  it("fill の代金が上限を超えると 400 INVALID_PRICE で、残高は有限のまま", async () => {
-    const { fastify, store } = await buildControl(
-      buildState({
-        balances: { jpy: 0, btc: 1e8 },
-        orders: [buildOrder({ side: "sell", price: 1, startAmount: 1e8 })],
-      }),
-    );
-    try {
-      const before = store.state();
-      const res = await fastify.inject({
-        method: "POST",
-        url: "/_control/orders/1/fill",
-        payload: { price: 100_000_000 },
-      });
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toEqual({ error: "INVALID_PRICE" });
-      expect(store.state()).toBe(before);
-    } finally {
-      await fastify.close();
-    }
   });
 });
