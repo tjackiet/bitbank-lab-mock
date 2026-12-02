@@ -82,11 +82,12 @@ describe("isValidCandle", () => {
   const base = { open: 1, high: 1, low: 1, close: 1, vol: 0 };
 
   const MAX_EPOCH = 8_640_000_000_000_000;
+  /** 上限に取ってある余裕（9 時間。由来は `src/engine/candles.ts` の `TIMESTAMP_HEADROOM_MS`）。 */
   const JST = 9 * 60 * 60 * 1000;
 
   it("accepts a candle whose timestamp is inside the Date range", () => {
     expect(isValidCandle({ ...base, timestamp: T0 })).toBe(true);
-    // 上側は下流の加算分（JST の 9 時間）の余裕が要る。
+    // 上側は余裕（9 時間）を引いた値まで。
     expect(isValidCandle({ ...base, timestamp: MAX_EPOCH - JST })).toBe(true);
     // 下限そのものは Date として有効で、加算しても範囲を出ないので通す（範囲は非対称）。
     expect(isValidCandle({ ...base, timestamp: -MAX_EPOCH })).toBe(true);
@@ -97,10 +98,9 @@ describe("isValidCandle", () => {
     expect(isValidCandle({ ...base, timestamp: -MAX_EPOCH - 1 })).toBe(false);
   });
 
-  // 受理した timestamp は lastTickAt として残り、market モードの足取得で JST を足される。
-  // 足して Date の範囲を出ると日付が NaNNaNNaN になり（例外にはならない）、以後の取得が
-  // 毎回失敗する。上限はその加算分を引いた値にする。
-  it("rejects a timestamp that leaves the Date range after the JST shift", () => {
+  // 上限は `Date` の範囲から余裕（9 時間）を引いた値。かつて足の日付を JST で切っていたときの
+  // 加算分で、日付を UTC で切るようにした後も、受け付ける範囲を変えないために残してある。
+  it("rejects a timestamp above the upper bound (Date range minus the headroom)", () => {
     const justOver = MAX_EPOCH - JST + 1;
     expect(isValidCandle({ ...base, timestamp: justOver })).toBe(false);
     expect(Number.isNaN(new Date(justOver + JST).getUTCFullYear())).toBe(true);
@@ -154,17 +154,69 @@ describe("defaultFetchCandles", () => {
     expect(r.data[0].timestamp).toBe(T0 + MIN);
   });
 
-  it("issues one request per JST date in range", async () => {
+  it("issues one request per UTC date in range", async () => {
     const fetchImpl = mockFetch(FIXTURE);
     const fc = defaultFetchCandles({ baseUrl: "https://example.test", fetchImpl });
-    // span 2 JST days
-    const day1 = Date.parse("2026-01-01T01:00:00.000Z"); // 2026-01-01 JST
-    const day2 = Date.parse("2026-01-01T20:00:00.000Z"); // 2026-01-02 JST
+    // UTC の 2 日に掛かる範囲。
+    const day1 = Date.parse("2026-01-01T20:00:00.000Z");
+    const day2 = Date.parse("2026-01-02T01:00:00.000Z");
     await fc("btc_jpy", day1, day2);
     const urls = fetchImpl.mock.calls.map((c) => c[0]);
     expect(urls).toHaveLength(2);
     expect(urls[0]).toContain("/btc_jpy/candlestick/1min/20260101");
     expect(urls[1]).toContain("/btc_jpy/candlestick/1min/20260102");
+  });
+
+  /**
+   * **日付は UTC で切る**（実 API で確かめた。`docs/fidelity.md` の「公開 Candlestick の消費」節）。
+   * 改訂前は JST で切っていたので、JST 0:00〜9:00（UTC 15:00〜24:00）の間は UTC でまだ来ていない
+   * 翌日（実 API は `success: 0`）を要求して、取得が毎回失敗していた。
+   */
+  it.each([
+    ["2026-01-01T15:00:00.000Z", "20260101"], // JST 1/2 0:00
+    ["2026-01-01T23:59:00.000Z", "20260101"], // JST 1/2 8:59
+    ["2026-01-02T00:00:00.000Z", "20260102"], // JST 1/2 9:00
+    ["2026-01-02T14:59:00.000Z", "20260102"], // JST 1/2 23:59
+  ])("%s の足は UTC の日付 %s で要求する", async (at, ymd) => {
+    const fetchImpl = mockFetch(FIXTURE);
+    const fc = defaultFetchCandles({ baseUrl: "https://example.test", fetchImpl });
+    const ms = Date.parse(at);
+    await fc("btc_jpy", ms, ms);
+    expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual([
+      `https://example.test/btc_jpy/candlestick/1min/${ymd}`,
+    ]);
+  });
+
+  /**
+   * 範囲に掛かる UTC の日付を**すべて**取る。改訂前は両端の 2 日だけを取っていたので、
+   * 3 日に掛かる範囲では間の日が丸ごと抜けていた。
+   */
+  it("3 日に掛かる範囲は、間の日も要求する", async () => {
+    const fetchImpl = mockFetch(FIXTURE);
+    const fc = defaultFetchCandles({ baseUrl: "https://example.test", fetchImpl });
+    // 24 時間と 1 分（`SessionStore.tick()` の窓の最大）が 3 日に掛かる位置。
+    const from = Date.parse("2026-01-01T23:59:30.000Z");
+    await fc("btc_jpy", from, from + 24 * 60 * MIN + MIN);
+    expect(fetchImpl.mock.calls.map((c) => String(c[0]).split("/").pop())).toEqual([
+      "20260101",
+      "20260102",
+      "20260103",
+    ]);
+  });
+
+  // 3 日より広い範囲と、`Date` として読めない範囲では外へ出ない（呼び出し側の誤りで何年ぶんも
+  // 問い合わせ続けない。`NaNNaNNaN` の日付で問い合わせない）。
+  it.each([
+    ["4 日に掛かる", T0, T0 + 3 * 24 * 60 * MIN],
+    ["起点が NaN", Number.NaN, T0],
+    ["終点が NaN", T0, Number.NaN],
+    ["起点が終点より後", T0 + MIN, T0],
+  ])("%s 範囲は外へ出ずに失敗を返す", async (_name, from, to) => {
+    const fetchImpl = mockFetch(FIXTURE);
+    const fc = defaultFetchCandles({ baseUrl: "https://example.test", fetchImpl });
+    const r = await fc("btc_jpy", from, to);
+    expect(r.success).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   // pair はパスセグメント 1 つとしてエスケープする。入口（pairAssets）で弾いているが、
@@ -239,9 +291,9 @@ describe("defaultFetchCandles", () => {
 
   // 日跨ぎは URL が 2 本出るだけでは足りない。**両日の応答をそれぞれ処理して束ねる**ことを見る
   // （日付ごとに違う応答を配って、終値でどちらの日から来た足かを区別する）。
-  it("processes each day's response when the range spans two JST dates", async () => {
-    const day1 = Date.parse("2026-01-01T01:00:00.000Z"); // 2026-01-01 10:00 JST
-    const day2 = Date.parse("2026-01-01T20:00:00.000Z"); // 2026-01-02 05:00 JST
+  it("processes each day's response when the range spans two UTC dates", async () => {
+    const day1 = Date.parse("2026-01-01T20:00:00.000Z");
+    const day2 = Date.parse("2026-01-02T01:00:00.000Z");
     const fetchImpl = mockFetchByUrl({
       "/1min/20260101": response([{ type: "1min", ohlcv: [row(day1, 100)], timestamp: day1 }]),
       "/1min/20260102": response([{ type: "1min", ohlcv: [row(day2, 200)], timestamp: day2 }]),

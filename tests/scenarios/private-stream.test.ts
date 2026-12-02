@@ -164,13 +164,13 @@ describe("private stream のシナリオ", () => {
    */
   it("market モードでは読み取りの要求が起こした約定も流れる", async () => {
     const nowMs = Date.now();
-    const from = new Date(nowMs - 60_000).toISOString();
+    const from = new Date(nowMs - 120_000).toISOString();
     const state = buildState({
       lastTickAt: from,
       orders: [buildOrder({ price: 5_000_000, orderedAt: from, updatedAt: from })],
     });
     const candles = {
-      btc_jpy: [candle(nowMs - 30_000, 5_000_000, 5_000_000, 4_900_000, 4_950_000)],
+      btc_jpy: [candle(nowMs - 90_000, 5_000_000, 5_000_000, 4_900_000, 4_950_000)],
     };
     const { fastify } = await build(state, candles, { fillMode: "market" });
     const stream = await connectStream(fastify);

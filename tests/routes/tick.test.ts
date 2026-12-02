@@ -80,13 +80,15 @@ const NO_STATE_ROUTES: Record<string, string> = {
 /** 直前に置いた指値と、それを満たす足。`tick()` が走れば注文 1 が全量約定する。 */
 function seeded() {
   const nowMs = Date.now();
-  const from = new Date(nowMs - 60_000).toISOString();
+  const from = new Date(nowMs - 120_000).toISOString();
   const state = buildState({
     lastTickAt: from,
     orders: [buildOrder({ price: 5_000_000, orderedAt: from, updatedAt: from })],
   });
   // 安値が指値を下回るので買い注文に当たる。24 時間の遡り上限に掛からない位置に置く。
-  const candles = { btc_jpy: [candle(nowMs - 30_000, 5_000_000, 5_000_000, 4_900_000, 4_950_000)] };
+  // market モードは**閉じた足だけ**で判定するので、足は注文の後に始まり、いまより前に閉じる
+  // 位置（90 秒前に始まり 30 秒前に閉じる）に置く。
+  const candles = { btc_jpy: [candle(nowMs - 90_000, 5_000_000, 5_000_000, 4_900_000, 4_950_000)] };
   return { state, candles };
 }
 
