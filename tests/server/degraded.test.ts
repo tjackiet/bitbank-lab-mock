@@ -131,6 +131,35 @@ describe("劣化モード（persist に失敗した後）", () => {
     },
   ];
 
+  /**
+   * 許可されていないリクエストには、劣化中も 403 を返す。403 を 503 `PERSIST_DEGRADED` に
+   * 差し替えると、トークンを持たない相手に劣化中であることが見え、トークンを間違えた利用者は
+   * 理由（403）を受け取れない。
+   */
+  it.each([
+    ["POST", "/_control/reset"],
+    ["POST", "/_control/clock"],
+    ["POST", "/_control/orders/1/fill"],
+    ["GET", "/_control/state"],
+  ] as const)("劣化中も、手元以外からのトークンなしの %s %s は 403 のまま", async (method, url) => {
+    const { fastify, store, close } = await buildDegradable();
+    try {
+      await degrade(store);
+      const before = store.state();
+      const res = await fastify.inject({
+        method,
+        url,
+        remoteAddress: "10.0.0.8",
+        ...(method === "POST" ? { payload: {} } : {}),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({ error: "FORBIDDEN" });
+      expect(store.state()).toBe(before);
+    } finally {
+      await close();
+    }
+  });
+
   it.each(MUTATING_REQUESTS)("劣化中は $name を断る", async ({ method, url, payload }) => {
     const { fastify, store, close } = await buildDegradable();
     try {

@@ -229,7 +229,14 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
     const expected = opts.token;
     const given = controlTokenHeader(request);
     if (!expected || given === null || !tokenMatches(given, expected)) {
-      return reply.code(403).send({ error: "FORBIDDEN" });
+      // 本文は文字列で渡す。オブジェクトで渡すと劣化の判定の `preSerialization`
+      // （`src/server/http.ts` の `registerDegradedGuard()`）が走り、劣化中の状態を変える経路では
+      // 503 `PERSIST_DEGRADED` に差し替わる。許可されていない相手に劣化中であることが見え、
+      // トークンを間違えた利用者は 403 を受け取れない（認証と障害注入の応答と同じ扱い）。
+      return reply
+        .code(403)
+        .type("application/json; charset=utf-8")
+        .send(JSON.stringify({ error: "FORBIDDEN" }));
     }
   });
 

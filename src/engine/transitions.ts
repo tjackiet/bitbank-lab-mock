@@ -104,11 +104,12 @@ function replaceOrder(state: PaperState, order: OrderRecord): PaperState {
  * 検査はこの順で、どれか 1 つでも落ちたら**状態を変えずに**失敗を返す。
  *
  * 1. ペアの文字種（`pairAssets`）— `INVALID_PAIR`
- * 2. `amount` が有限かつ正 — `INVALID_AMOUNT`
+ * 2. `amount` が有限かつ正で、上限（`MAX_QUANTITY`）以下 — `INVALID_AMOUNT`
  * 3. 採番が飽和していないこと（`canIssue`）— `ORDER_SEQ_EXHAUSTED`
- * 4. 基準価格が有限かつ正 — 指値は `price` が要る（`LIMIT_PRICE_REQUIRED`）、
+ * 4. 基準価格が有限かつ正で、上限以下 — 指値は `price` が要る（`LIMIT_PRICE_REQUIRED`）、
  *    成行は `marketPrice` が要る（`MARKET_PRICE_REQUIRED`）
- * 5. 残高 — `INSUFFICIENT_FUNDS`
+ * 5. 代金（基準価格 × 数量）が上限以下 — `INVALID_AMOUNT`
+ * 6. 残高 — `INSUFFICIENT_FUNDS`
  *
  * 残高の判定は `availableOf`（残高 − ロック）に対して行い、買いは基準価格 × 数量 ×
  * `(1 + feeRate)` を quote に、売りは数量を base に要求する。手数料込みにするのは
@@ -133,7 +134,7 @@ export function placeOrder(
   const [base, quote] = assets;
   const isLimit = input.type === "limit";
   // 残高ガードの基準価格。指値は注文価格を、成行は約定に使う市場価格を見る。
-  // 「有限かつ正」という条件は両者で同じで、欠けたときに返すコードだけが種別で変わる。
+  // 「有限かつ正で上限以下」という条件は両者で同じで、欠けたときに返すコードだけが種別で変わる。
   const refPrice = isLimit ? input.price : marketPrice;
   if (
     refPrice === undefined ||

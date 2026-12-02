@@ -275,7 +275,11 @@ export async function loadState(
       if (!migrated) {
         return { success: false, error: `paper state violates invariant preconditions: ${detail}` };
       }
-      logger.warn(`migrated paper state violates invariant preconditions: ${detail}`);
+      // warn では JSON 文字列にして出す。違反文字列には状態ファイル由来の id が入るので、
+      // そのまま出すと id に含まれる改行でログの行が分かれる。
+      logger.warn(
+        `migrated paper state violates invariant preconditions: ${JSON.stringify(detail)}`,
+      );
     }
 
     const violations = invariantViolations(state, opts.feeRate ?? DEFAULT_TAKER_FEE_RATE);
@@ -285,7 +289,7 @@ export async function loadState(
       if (!migrated) {
         return { success: false, error: `paper state violates invariants: ${detail}` };
       }
-      logger.warn(`migrated paper state violates invariants: ${detail}`);
+      logger.warn(`migrated paper state violates invariants: ${JSON.stringify(detail)}`);
     }
     return { success: true, data: state };
   } catch (e) {
@@ -388,18 +392,6 @@ function orphanTempPattern(path: string): RegExp {
   return new RegExp(`^${escaped}\\.[1-9]\\d*\\.[a-z0-9]{1,8}\\.tmp$`);
 }
 
-/**
- * `PaperState` 全体を状態ファイルへ原子的に書き出す。
- *
- * 一時ファイルを `wx`（既存を開かない）で `0o600` で作り、書いて `fsync` してから `rename`、
- * 最後に親ディレクトリを `fsync` する。読み手が途中の内容を見ることはなく、`rename` の
- * 差し替えは OS ごと落ちても残る。書き込みに失敗したときは自分が作った一時ファイルだけ消す
- * （`open` に失敗した時点では消さない。置かれていたファイルを巻き込まないため）。
- *
- * **戻り値は「状態ファイルが置かれたか」だけを表す。** ディレクトリの `fsync` の失敗も
- * `opts.logger` が投げたことも、ここを `false` にはしない（`syncDirectory()` の項）。
- * この戻り値は呼び出し側が状態の扱いを決める根拠になるので、ログの副作用で反転させない。
- */
 /** `JSON.stringify()` の replacer。有限でない数値に出会ったら投げる（`saveState()` が使う）。 */
 function finiteNumbersOnly(key: string, value: unknown): unknown {
   if (typeof value === "number" && !Number.isFinite(value)) {
@@ -408,6 +400,20 @@ function finiteNumbersOnly(key: string, value: unknown): unknown {
   return value;
 }
 
+/**
+ * `PaperState` 全体を状態ファイルへ原子的に書き出す。
+ *
+ * 一時ファイルを `wx`（既存を開かない）で `0o600` で作り、書いて `fsync` してから `rename`、
+ * 最後に親ディレクトリを `fsync` する。読み手が途中の内容を見ることはなく、`rename` の
+ * 差し替えは OS ごと落ちても残る。書き込みに失敗したときは自分が作った一時ファイルだけ消す
+ * （`open` に失敗した時点では消さない。置かれていたファイルを巻き込まないため）。
+ *
+ * 有限でない数値（`NaN` / `Infinity`）を含む状態は書かず、失敗として返す（`finiteNumbersOnly()`）。
+ *
+ * **戻り値は「状態ファイルが置かれたか」だけを表す。** ディレクトリの `fsync` の失敗も
+ * `opts.logger` が投げたことも、ここを `false` にはしない（`syncDirectory()` の項）。
+ * この戻り値は呼び出し側が状態の扱いを決める根拠になるので、ログの副作用で反転させない。
+ */
 export async function saveState(
   path: string,
   state: PaperState,
@@ -547,16 +553,5 @@ function warnQuietly(logger: Logger | undefined, message: string): void {
     (logger ?? noopLogger).warn(message);
   } catch {
     /* ログに出せなくても続ける */
-  }
-}
-
-export async function deleteState(path: string): Promise<Result<true>> {
-  try {
-    await unlink(path);
-    return { success: true, data: true };
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { success: true, data: true };
-    const msg = e instanceof Error ? e.message : String(e);
-    return { success: false, error: `failed to delete paper state: ${msg}` };
   }
 }

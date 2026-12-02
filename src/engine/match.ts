@@ -2,6 +2,7 @@ import type { Candle } from "./candles.ts";
 import { isValidCandle } from "./candles.ts";
 import {
   DEFAULT_TAKER_FEE_RATE,
+  isActive,
   type OrderRecord,
   type PaperState,
   remainingOf,
@@ -141,9 +142,7 @@ export function runTick(state: PaperState, opts: RunTickOptions): Result<RunTick
     }
     const orders = working.orders.filter(
       (o) =>
-        (o.status === "UNFILLED" || o.status === "PARTIALLY_FILLED") &&
-        (!pair || o.pair === pair) &&
-        Date.parse(o.orderedAt) <= candle.timestamp,
+        isActive(o) && (!pair || o.pair === pair) && Date.parse(o.orderedAt) <= candle.timestamp,
     );
     for (const o of orders) {
       if (!matches(o, candle)) continue;

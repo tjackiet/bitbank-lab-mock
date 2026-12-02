@@ -8,7 +8,6 @@ import {
   availableOf,
   computeLocked,
   DEFAULT_TAKER_FEE_RATE,
-  genId,
   latestRecordMs,
   nowIso,
   PaperStateSchema,
@@ -44,11 +43,6 @@ describe("schema", () => {
 describe("pure helpers", () => {
   it("nowIso returns ISO8601 with ms+Z", () => {
     expect(nowIso()).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-  });
-
-  it("genId is unique enough across rapid calls", () => {
-    const ids = new Set(Array.from({ length: 200 }, () => genId()));
-    expect(ids.size).toBe(200);
   });
 
   it("computeLocked: buy locks quote with fee, sell locks base", () => {

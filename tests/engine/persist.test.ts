@@ -631,6 +631,22 @@ describe("状態の移行", () => {
     expect(r.data.orders.map((o) => o.id)).toEqual(["9", "7"]);
   });
 
+  // 違反の文字列には状態ファイル由来の id が入る。改行を含む id でログの行が分かれないこと。
+  it("移行の warn は、id に改行があっても 1 行で出す", async () => {
+    const forged = {
+      ...V2_STATE,
+      openOrders: [{ ...V2_STATE.openOrders[0], id: "9\nWARN forged", amount: 0 }],
+    };
+    await writeFile(path, `${JSON.stringify(forged, null, 2)}\n`, "utf-8");
+
+    const { logger, warnings } = collectingLogger();
+    const r = await loadState(path, { logger });
+    expect(r.success).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain("\n");
+    expect(warnings[0]).toContain("start-amount: order 9\\nWARN forged startAmount=0");
+  });
+
   // id の重複以外の前提の破れは移行では直せない（数量を書き換えるのは変換ではなく修復）。
   // 不変量と同じく warn で起動し、v3 として書き戻された後は fail-closed にかかる。
   it("移行の結果が前提を破るときは warn を出して起動する", async () => {

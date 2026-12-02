@@ -23,7 +23,7 @@ type StatusKind = "pending" | "active" | "terminal";
  * - `terminal`: 以後の遷移で変化しない（不変量 4）
  *
  * **`ORDER_STATUSES` に状態を足したら、ここへ載せるまで typecheck が通らない。**
- * 分類を `isActive()` と `TERMINAL_STATUSES` が別々に並べていたころは、足した状態が
+ * 分類を `isActive()` と終端状態の一覧が別々に並べていたころは、足した状態が
  * どちらにも載らないまま「active でも terminal でもない」へ落ちていた。実測すると
  * `ORDER_STATUSES` に 1 つ足しても typecheck もテスト 437 件も通ってしまい、
  * ロック（`computeLocked`）からも終端ガード（`transitions.ts` の `ORDER_NOT_ACTIVE`）からも
@@ -41,11 +41,6 @@ const STATUS_KIND = {
   CANCELED_PARTIALLY_FILLED: "terminal",
   REJECTED: "terminal",
 } as const satisfies Record<OrderStatus, StatusKind>;
-
-/** 終端状態。`STATUS_KIND` から導くので、分類と食い違うことはない。 */
-export const TERMINAL_STATUSES: readonly OrderStatus[] = ORDER_STATUSES.filter(
-  (s) => STATUS_KIND[s] === "terminal",
-);
 
 export const OrderRecordSchema = z.object({
   id: z.string(),
@@ -148,10 +143,6 @@ export function freshState(initialJpy: number): PaperState {
     nextOrderSeq: 1,
     nextTradeSeq: 1,
   };
-}
-
-export function genId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function isActive(o: OrderRecord): boolean {

@@ -72,7 +72,8 @@ const STREAM_MAX_PAYLOAD = 1024;
  *   巻き戻しはしないので、メモリには注文が残ったまま応答は失敗になる。
  *
  * root に足したフックは `register()` したプラグインにも継承されるので、互換ルートと
- * `/_control/` の両方に効く。control の許可判定（403）は `onRequest` なので先に走る。
+ * `/_control/` の両方に効く。control の許可判定（403）は `onRequest` なので先に走り、本文を
+ * 文字列で送るので `preSerialization` の差し替えも受けない（`src/routes/control.ts`）。
  */
 function registerDegradedGuard(fastify: FastifyInstance, store: SessionStore): void {
   // 分類漏れは起動時に落とす。判定自体は fail-closed だが、読み取り経路を載せ忘れると
