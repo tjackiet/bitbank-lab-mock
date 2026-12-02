@@ -105,6 +105,7 @@ bitbank Private REST API に対応する互換ルートは次のとおりです�
 
 | 文書 | 内容 |
 | --- | --- |
+| [`docs/spec.md`](docs/spec.md) | 仕様書。外から見た挙動の全体を 1 つにまとめた要約 |
 | [`docs/fidelity.md`](docs/fidelity.md) | 本物との差分と、このモックの契約。挙動の根拠はここが正 |
 | [`docs/operations.md`](docs/operations.md) | 起動の細部、約定のモード、認証ヘッダの検証、状態ファイル、MCP を通す確認、渡すリビジョンの決め方 |
 | [`docs/control.md`](docs/control.md) | `/_control/` の経路の一覧と、障害の再現・仮想時計の使い方 |

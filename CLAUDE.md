@@ -8,6 +8,7 @@
 - **bitbank 公式のテスト環境ではない。** 公開ドキュメントに準拠した近似で、動作保証はしない。bitbank バグバウンティプログラムの対象範囲外。
 - 本物との差分は [`docs/fidelity.md`](docs/fidelity.md) が正。**挙動の根拠は実装より先にこれを読む。**
 - 使い方の手引きは [`docs/operations.md`](docs/operations.md)（起動・認証・状態ファイル）、[`docs/control.md`](docs/control.md)（`/_control/`）、[`docs/private-stream.md`](docs/private-stream.md)。**[`README.md`](README.md) は入口で、細部は書かない**——挙動の細則は `docs/fidelity.md`、手順はこの 3 つに足す。
+- 外から見た挙動の要約は [`docs/spec.md`](docs/spec.md)（仕様書）。**要約なので、挙動を変えたら `docs/fidelity.md` と合わせてこちらも直す。** 簡潔に保ち、細則は書き足さずに `docs/fidelity.md` へ送る。
 - 計画と設計判断は [`docs/plan-lab-mock.md`](docs/plan-lab-mock.md)。[`docs/design.md`](docs/design.md) は Plan A 以前の設計メモ（**履歴**。実装と食い違う箇所の一覧が冒頭にある）で、根拠には使わない。
 
 ## コマンド
