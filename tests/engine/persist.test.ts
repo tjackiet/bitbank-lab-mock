@@ -689,6 +689,29 @@ describe("saveState", () => {
     dirFsync.failOpen = false;
   });
 
+  // JSON は NaN と Infinity を null と書く。書いてしまうと、次の起動で読めないファイルが残る。
+  it.each([
+    ["NaN の残高", buildState({ balances: { jpy: Number.NaN } })],
+    ["Infinity の残高", buildState({ balances: { jpy: Number.POSITIVE_INFINITY } })],
+    [
+      "Infinity の約定代金",
+      buildState({ orders: [buildOrder({ executedNotional: Number.POSITIVE_INFINITY })] }),
+    ],
+  ])("%s を含む状態は書かずに失敗を返し、前のファイルを残す", async (_name, broken) => {
+    const good = buildState({ balances: { jpy: 123 } });
+    expect(await saveState(path, good)).toEqual({ success: true, data: true });
+    const r = await saveState(path, broken);
+    expect(r.success).toBe(false);
+    if (r.success) throw new Error("unreachable");
+    expect(r.error).toContain("non-finite");
+    expect(await loadState(path)).toMatchObject({
+      success: true,
+      data: { balances: { jpy: 123 } },
+    });
+    // 一時ファイルも残さない。
+    expect(await readdir(join(dir, "nested"))).toEqual(["state.json"]);
+  });
+
   // rename はディレクトリの更新なので、親を fsync しないと OS ごと落ちたときに
   // 差し替えが失われる（ファイルの中身は fh.sync() で落ちている）。
   it("rename の後に状態ファイルの親ディレクトリを fsync する", async () => {

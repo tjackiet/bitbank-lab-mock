@@ -467,6 +467,16 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
 
   const base = { pair: "btc_jpy", amount: "0.001", price: "5000000", side: "buy", type: "limit" };
 
+  // 上限は `src/engine/transitions.ts` の `MAX_QUANTITY`（1e15）。値を直に書くのは、定数を
+  // 変えたときに `docs/fidelity.md` の「数量・価格の精度」節との食い違いをここで見つけるため。
+  it("数量・価格・代金が上限（1e15）を超える注文は 40001 / 40020", async () => {
+    expect(await post({ ...base, amount: "2e15" })).toBe(40001);
+    expect(await post({ ...base, price: "2e15" })).toBe(40020);
+    expect(await post({ ...base, amount: "100000000", price: "100000000" })).toBe(40001);
+    // レビューで見つかった入力。有限の数量と価格から代金が Infinity になっていた。
+    expect(await post({ ...base, side: "sell", amount: "1e200", price: "1e200" })).toBe(40001);
+  });
+
   it("side が buy / sell のどちらでもなければ 40021", async () => {
     expect(await post({ ...base, side: "long" })).toBe(40021);
     expect(await post({ ...base, side: 1 })).toBe(40021);

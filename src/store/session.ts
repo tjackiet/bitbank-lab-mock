@@ -176,6 +176,8 @@ export class SessionStore {
   private _candlesHealth: CandlesHealth;
   /** 状態の差し替えの購読者。`onStateChange()` で足し、戻り値の関数で外す。 */
   private readonly stateListeners = new Set<StateListener>();
+  /** `reset()` を呼んだ回数。足の取得を待っていた `tick()` が、その間の reset に気づくために使う。 */
+  private resetCount = 0;
 
   constructor(state: PaperState, opts: SessionStoreOptions = {}) {
     this._state = state;
@@ -304,6 +306,11 @@ export class SessionStore {
    * 書き出しと切り離して状態だけを差し替える必要があるため（tests/store/session.test.ts）。
    */
   async commit(next: PaperState): Promise<void> {
+    // 劣化状態では状態を変えない。劣化中のリクエストは入口（`src/server/http.ts` の
+    // `preHandler`）で受け付けないが、入口を通った後に足の取得などを待っている間に、別の
+    // リクエストの書き出しが失敗して劣化状態になることがある。待っていた側がここまで来ても、
+    // 差し替えずに戻る。応答は `preSerialization` が劣化状態の失敗に差し替える。
+    if (this.isDegraded()) return;
     this.replace(next);
     await this.persist();
   }
@@ -317,6 +324,7 @@ export class SessionStore {
    * 「private stream と状態の初期化」）。
    */
   async reset(next: PaperState): Promise<void> {
+    this.resetCount += 1;
     this.setState(next, "reset");
     await this.persist();
   }
@@ -412,6 +420,7 @@ export class SessionStore {
     // 止めないと「読むたびにメモリだけ進み、状態ファイルとの差が開く」ことになる。
     // lastTickAt / updatedAt の上書きも状態の変更なので、ここで丸ごと抜ける。
     if (this.isDegraded()) return result;
+    const resetCountAtStart = this.resetCount;
     const pairs = new Set(activeOrders(this._state).map((o) => o.pair));
     const lastMs = Date.parse(this._state.lastTickAt);
     const tickFrom = this._state.lastTickAt;
@@ -428,6 +437,16 @@ export class SessionStore {
           `${JSON.stringify(new Date(nowMs).toISOString())}; skipping candle fetch`,
       );
     }
+    // 足の取得を待っている間に、別の tick や `/_control/` が時計をこの tick の時刻より先へ
+    // 進めていることがある。そのときは進んだ時計を残す。遅れて終わった tick が自分の時刻を
+    // 書くと、判定済みの範囲を表す時計が戻ってしまう。開始時に時計が先にあった回（`clockAhead`）は
+    // 取得を待たずに現在時刻へ戻すので、この対象にしない。
+    const keepNewerClock = (next: PaperState): PaperState => {
+      if (clockAhead) return next;
+      const current = this._state;
+      if (!(Date.parse(current.lastTickAt) > nowMs)) return next;
+      return { ...next, lastTickAt: current.lastTickAt, updatedAt: current.updatedAt };
+    };
     let totalFilled = 0;
     for (const pair of pairs) {
       if (clockAhead) {
@@ -451,6 +470,10 @@ export class SessionStore {
       // 取らずに、使わない古い日の足を取っていた。
       const { fromMs } = tickWindowFromMs(tickFrom, nowMs);
       const r = await this.fetchCandlesTracked(pair, fromMs - ONE_MIN_MS, nowMs);
+      // 取得を待っている間に状態が変わっていることがある。次の 2 つでは、この tick をやめる。
+      // - 劣化状態になった: 劣化中は約定を進めない（この関数の先頭の検査と同じ理由）
+      // - reset された: この tick が見ていた注文と時計は捨てられた。新しい状態には何もしない
+      if (this.isDegraded() || this.resetCount !== resetCountAtStart) return result;
       if (!r.success) {
         // 失敗しても**ここでの扱いは変えない**——warn に落として次のペアへ進み、この後
         // lastTickAt を現在時刻へ進めるので、失敗した窓は二度と取りに行かない。互換ルートは
@@ -483,10 +506,10 @@ export class SessionStore {
         continue;
       }
       totalFilled += sr.data.filled.length;
-      this.setState(sr.data.state, "update");
+      this.setState(keepNewerClock(sr.data.state), "update");
     }
     const ts = new Date(nowMs).toISOString();
-    this.setState({ ...this._state, lastTickAt: ts, updatedAt: ts }, "update");
+    this.setState(keepNewerClock({ ...this._state, lastTickAt: ts, updatedAt: ts }), "update");
     // 約定が無いときは書かない（互換ルートは読み取りでも tick を回すので、毎回書くと
     // 状態ファイルへの書き込みが要求ごとに起きる）。ただし時計が先にあった回だけは、
     // ここで実時刻へ戻した lastTickAt を残す。残さないと、再起動後にファイルから

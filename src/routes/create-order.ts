@@ -158,10 +158,12 @@ export const createOrderRoutes: FastifyPluginAsync = async (fastify) => {
     if (atLimit()) return err(ErrorCode.TOO_MANY_SIMULTANEOUS_ORDERS);
     await store.tick();
 
-    const now = new Date(store.now()).toISOString();
     if (type === "market") {
       const fillPrice = await store.getLatestPrice(pair);
       if (fillPrice === null) return err(ErrorCode.INTERNAL);
+      // 記録する時刻は、価格の取得を待った後に読む。待っている間に `/_control/` が時計を
+      // 進めていると、待つ前に読んだ時刻は、その間に記録された約定より前になってしまう。
+      const now = new Date(store.now()).toISOString();
       // 2 段目。**`getLatestPrice()` の `await` より後**に置く（前に置くと、その await を
       // またいで並行要求が割り込める）。ここから `commit()` までに `await` を挟まないので、
       // 数え直しと状態の差し替えの間に他の要求は割り込めない。
@@ -185,6 +187,7 @@ export const createOrderRoutes: FastifyPluginAsync = async (fastify) => {
     // 他の要求は割り込めない。だから 2 段目はここで、1 段目の位置とは別の役目を持つ
     // （`docs/fidelity.md` の「同時未約定注文の上限」節）。
     if (atLimit()) return err(ErrorCode.TOO_MANY_SIMULTANEOUS_ORDERS);
+    const now = new Date(store.now()).toISOString();
     const r = placeOrder(
       store.state(),
       { pair, side, type, amount, price },

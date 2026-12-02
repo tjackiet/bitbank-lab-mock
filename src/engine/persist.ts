@@ -400,12 +400,27 @@ function orphanTempPattern(path: string): RegExp {
  * `opts.logger` が投げたことも、ここを `false` にはしない（`syncDirectory()` の項）。
  * この戻り値は呼び出し側が状態の扱いを決める根拠になるので、ログの副作用で反転させない。
  */
+/** `JSON.stringify()` の replacer。有限でない数値に出会ったら投げる（`saveState()` が使う）。 */
+function finiteNumbersOnly(key: string, value: unknown): unknown {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new Error(`state has a non-finite number at ${JSON.stringify(key)}`);
+  }
+  return value;
+}
+
 export async function saveState(
   path: string,
   state: PaperState,
   opts: SaveStateOptions = {},
 ): Promise<Result<true>> {
-  const data = `${JSON.stringify(state, null, 2)}\n`;
+  // 有限でない数値（`NaN` / `Infinity`）を含む状態は書かない。JSON はこれらを `null` と書くので、
+  // 書いてしまうと次の起動で読めないファイルが残る。書き出しの失敗として返し、前のファイルを残す。
+  let data: string;
+  try {
+    data = `${JSON.stringify(state, finiteNumbersOnly, 2)}\n`;
+  } catch (e) {
+    return { success: false, error: e instanceof Error ? e.message : String(e) };
+  }
   const tmp = tempFilePath(path);
   // ディレクトリの fsync の失敗は書き込みの成否と別に持つ。warn は try を出てから呼ぶ
   // （logger が投げても、成立した書き込みを失敗として報告しないため。この戻り値は

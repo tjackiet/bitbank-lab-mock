@@ -31,6 +31,7 @@ vi.mock("../../src/engine/persist.ts", async (importOriginal) => {
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const MIN = 60_000;
+const iso = (ms: number) => new Date(ms).toISOString();
 
 describe("SessionStore.tick", () => {
   it("fills active orders on every pair in one tick", async () => {
@@ -1301,5 +1302,164 @@ describe("SessionStore の状態の差し替えの通知", () => {
     const next = buildState({ orders: [buildOrder()] });
     expect(() => store.replace(next)).not.toThrow();
     expect(store.state()).toBe(next);
+  });
+});
+
+/**
+ * `tick()` は足の取得を待つ。待っている間に別の処理が状態を変えたとき、後から再開した
+ * tick が古い前提で状態を書き換えないことを見る。
+ */
+describe("足の取得を待っている間に状態が変わった tick", () => {
+  /**
+   * 1 回目の取得だけを止められる `fetchCandles`。2 回目以降が返す足は `later` で変えられる
+   * （省くと 1 回目と同じ）。
+   */
+  function gatedFetch(
+    candles: ReturnType<typeof candle>[] = [],
+    later: ReturnType<typeof candle>[] = candles,
+  ) {
+    let entered!: () => void;
+    let resume!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let calls = 0;
+    const fetchCandles: FetchCandles = async () => {
+      calls += 1;
+      if (calls === 1) {
+        entered();
+        await gate;
+        return { success: true, data: candles };
+      }
+      return { success: true, data: later };
+    };
+    return { fetchCandles, waiting, resume };
+  }
+
+  it("遅れて終わった tick は、先に終わった新しい tick の時計を戻さない", async () => {
+    const { fetchCandles, waiting, resume } = gatedFetch();
+    const store = new SessionStore(buildState({ orders: [buildOrder()], lastTickAt: iso(T0) }), {
+      path: null,
+      fillMode: "market",
+      fetchCandles,
+    });
+    await Promise.all([
+      store.tick(T0 + MIN),
+      (async () => {
+        await waiting;
+        await store.tick(T0 + 2 * MIN);
+        resume();
+      })(),
+    ]);
+    expect(store.state().lastTickAt).toBe(iso(T0 + 2 * MIN));
+  });
+
+  it("遅れて終わった tick の約定は反映し、時計だけ新しいほうを残す", async () => {
+    // T0 に始まる足（T0+1 分に確定）で、既存の買い注文（指値 5,000,000）が約定する。
+    // この足を受け取るのは遅れて終わる tick だけで、新しいほうの tick の取得は足を返さない。
+    // 約定が残るなら、それは遅れて終わった tick が反映したものである。
+    const { fetchCandles, waiting, resume } = gatedFetch([candle(T0, 100, 100, 100, 100)], []);
+    const store = new SessionStore(
+      buildState({
+        balances: { jpy: 100_000_000 },
+        orders: [buildOrder({ orderedAt: iso(T0), updatedAt: iso(T0) })],
+        lastTickAt: iso(T0),
+      }),
+      { path: null, fillMode: "market", fetchCandles },
+    );
+    await Promise.all([
+      store.tick(T0 + MIN),
+      (async () => {
+        await waiting;
+        await store.tick(T0 + 2 * MIN);
+        // 新しいほうの tick は約定させていない。
+        expect(store.state().trades).toHaveLength(0);
+        resume();
+      })(),
+    ]);
+    expect(store.state().trades).toHaveLength(1);
+    expect(store.state().orders[0]?.status).toBe("FULLY_FILLED");
+    expect(store.state().lastTickAt).toBe(iso(T0 + 2 * MIN));
+  });
+
+  it("待っている間に reset されたら、新しい状態には何もしない", async () => {
+    const { fetchCandles, waiting, resume } = gatedFetch([candle(T0, 100, 100, 100, 100)]);
+    const store = new SessionStore(
+      buildState({
+        balances: { jpy: 100_000_000 },
+        orders: [buildOrder({ orderedAt: iso(T0), updatedAt: iso(T0) })],
+        lastTickAt: iso(T0),
+      }),
+      { path: null, fillMode: "market", fetchCandles },
+    );
+    // reset の後に、同じ id・同じ時刻の注文がある状態。古い tick がこれを約定させてはいけない。
+    const afterReset = buildState({
+      balances: { jpy: 100_000_000 },
+      orders: [buildOrder({ orderedAt: iso(T0), updatedAt: iso(T0) })],
+      lastTickAt: iso(T0 - MIN),
+    });
+    await Promise.all([
+      store.tick(T0 + MIN),
+      (async () => {
+        await waiting;
+        await store.reset(afterReset);
+        resume();
+      })(),
+    ]);
+    expect(store.state()).toBe(afterReset);
+  });
+
+  it("開始時に時計が先にあった tick は、今までどおり現在時刻へ戻す", async () => {
+    const store = new SessionStore(
+      buildState({ orders: [buildOrder()], lastTickAt: iso(T0 + 60 * MIN) }),
+      { path: null, fillMode: "market", fetchCandles: stubFetchCandles({}) },
+    );
+    await store.tick(T0 + MIN);
+    expect(store.state().lastTickAt).toBe(iso(T0 + MIN));
+  });
+});
+
+describe("劣化状態の commit", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "bitbank-mock-commit-degraded-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // 状態ファイルのパスをディレクトリにして、書き出しを必ず失敗させる。
+  async function brokenPath(): Promise<string> {
+    const path = join(dir, "state.json");
+    await mkdir(path);
+    return path;
+  }
+
+  it("劣化した後の commit は状態を差し替えない", async () => {
+    const store = new SessionStore(buildState(), { path: await brokenPath(), fillMode: "manual" });
+    const first = buildState({ balances: { jpy: 1 } });
+    // 1 回目は差し替えてから書き出しに失敗する（その注文はメモリに残る）。
+    await store.commit(first);
+    expect(store.state()).toBe(first);
+    expect(store.isDegraded()).toBe(true);
+    await store.commit(buildState({ balances: { jpy: 2 } }));
+    expect(store.state()).toBe(first);
+  });
+
+  it("ignore なら、書き出しに失敗した後も差し替える", async () => {
+    const store = new SessionStore(buildState(), {
+      path: await brokenPath(),
+      fillMode: "manual",
+      persistFailureMode: "ignore",
+    });
+    await store.commit(buildState({ balances: { jpy: 1 } }));
+    const second = buildState({ balances: { jpy: 2 } });
+    await store.commit(second);
+    expect(store.state()).toBe(second);
   });
 });

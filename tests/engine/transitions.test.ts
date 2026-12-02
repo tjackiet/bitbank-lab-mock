@@ -4,6 +4,7 @@ import { remainingOf } from "../../src/engine/state.ts";
 import {
   cancelOrder,
   fillOrder,
+  MAX_QUANTITY,
   placeOrder,
   rejectOrder,
   TransitionError,
@@ -476,5 +477,68 @@ describe("採番の飽和", () => {
     if (r.success) throw new Error("unreachable");
     expect(r.error).toBe(TransitionError.TRADE_SEQ_EXHAUSTED);
     expect(state).toEqual(snapshot);
+  });
+});
+
+/**
+ * 数量・価格・代金の上限（`MAX_QUANTITY`）。上限が無いと、有限の入力から `Infinity` や
+ * `NaN` ができる（数量 `1e200` × 価格 `1e200`）。
+ */
+describe("数量・価格・代金の上限", () => {
+  const rich = () => buildState({ balances: { jpy: MAX_QUANTITY, btc: MAX_QUANTITY } });
+  const limit = (amount: number, price: number, side: "buy" | "sell" = "sell") =>
+    placeOrder(rich(), { pair: "btc_jpy", side, type: "limit", amount, price }, NOW, undefined, 0);
+
+  it("上限ちょうどの数量・価格・代金は受け付ける", () => {
+    expect(limit(MAX_QUANTITY, 1).success).toBe(true);
+    expect(limit(1, MAX_QUANTITY).success).toBe(true);
+    expect(limit(1e7, 1e8).success).toBe(true);
+  });
+
+  it("数量が上限を超える注文は INVALID_AMOUNT", () => {
+    expect(limit(MAX_QUANTITY * 2, 1)).toEqual({
+      success: false,
+      error: TransitionError.INVALID_AMOUNT,
+    });
+  });
+
+  it("価格が上限を超える指値は LIMIT_PRICE_REQUIRED（発注のルートでは 40020）", () => {
+    expect(limit(0.0001, MAX_QUANTITY * 2)).toEqual({
+      success: false,
+      error: TransitionError.LIMIT_PRICE_REQUIRED,
+    });
+  });
+
+  it("数量も価格も上限以下で、代金だけが上限を超える注文は INVALID_AMOUNT", () => {
+    expect(limit(1e8, 1e8)).toEqual({ success: false, error: TransitionError.INVALID_AMOUNT });
+  });
+
+  it("成行は、約定に使う価格が上限を超えると MARKET_PRICE_REQUIRED", () => {
+    const r = placeOrder(
+      rich(),
+      { pair: "btc_jpy", side: "sell", type: "market", amount: 0.0001 },
+      NOW,
+      MAX_QUANTITY * 2,
+      0,
+    );
+    expect(r).toEqual({ success: false, error: TransitionError.MARKET_PRICE_REQUIRED });
+  });
+
+  it("売りを注文価格より高く約定させて代金が上限を超えるときは INVALID_PRICE で、状態を変えない", () => {
+    const order = buildOrder({ side: "sell", price: 1, startAmount: 1e8 });
+    const state = buildState({ balances: { jpy: 0, btc: 1e8 }, orders: [order] });
+    expect(fillOrder(state, order.id, MAX_QUANTITY * 2, 1e8, LATER, 0)).toEqual({
+      success: false,
+      error: TransitionError.INVALID_PRICE,
+    });
+    expect(fillOrder(state, order.id, 1e8, 1e8, LATER, 0)).toEqual({
+      success: false,
+      error: TransitionError.INVALID_PRICE,
+    });
+    // 代金が上限ちょうどなら約定する。
+    const ok = fillOrder(state, order.id, 1e7, 1e8, LATER, 0);
+    expect(ok.success).toBe(true);
+    if (!ok.success) throw new Error("unreachable");
+    expect(ok.data.state.balances.jpy).toBe(MAX_QUANTITY);
   });
 });
