@@ -278,6 +278,26 @@ describe("読み込み時の不変量検査", () => {
     expect(store.state()).toEqual(state);
   });
 
+  // 残高は約定のたびに代金を引いた結果で、ロックは残量から計算し直すので、残高を使い切る
+  // 買いを部分約定させると、ロックが残高を丸めの分だけ上回る（ここでは 1.9e-9）。
+  // 固定の 1e-9 で判定していたころは、この状態を書き出すと次の起動で読めなかった。
+  it("残高を使い切る買いを部分約定させた状態を書き出して読み戻せる", async () => {
+    const placed = placeOrder(
+      buildState({ balances: { jpy: 8_410_080 } }),
+      { pair: "btc_jpy", side: "buy", type: "limit", amount: 8.4, price: 1_000_000 },
+      "2026-01-01T00:00:00.000Z",
+    );
+    if (!placed.success) throw new Error(placed.error);
+    const filled = fillOrder(placed.data.state, "1", 1_000_000, 0.1, "2026-01-01T00:01:00.000Z");
+    if (!filled.success) throw new Error(filled.error);
+    expect(filled.data.state.balances.jpy).toBe(8_309_960);
+
+    expect(await saveState(path, filled.data.state)).toEqual({ success: true, data: true });
+    expect(await loadState(path)).toEqual({ success: true, data: filled.data.state });
+    const store = await loadOrInitDefault(1_000_000, { path, fillMode: "manual" });
+    expect(store.state()).toEqual(filled.data.state);
+  });
+
   // 不変量 6 のロック額は手数料込みなので、SessionStore と同じ手数料率で判定しないと
   // 境界の注文で結果が変わる。loadOrInitDefault は opts.feeRate をそのまま渡す。
   it("不変量 6 の判定には呼び出し側の手数料率を使う", async () => {

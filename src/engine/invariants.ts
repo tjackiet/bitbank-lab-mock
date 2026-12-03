@@ -1,10 +1,12 @@
 import {
+  activeOrders,
   amountOf,
   computeLocked,
   DEFAULT_TAKER_FEE_RATE,
   issuedSeqOf,
   isTerminal,
   type PaperState,
+  pairAssets,
 } from "./state.ts";
 import { MAX_QUANTITY } from "./transitions.ts";
 
@@ -35,22 +37,15 @@ const NOTIONAL_ABS_TOL = 1e-6;
 const SUM_REL_TOL = 4 * Number.EPSILON;
 
 /**
- * 不変量 6（残高が負でない・ロックが残高を超えない）の許容差。
- *
- * **この値の根拠は記録されていない。** v3 の遷移を入れた最初のコミット（`02fc047`）から
- * 同じ値が使われており、導出も出典も残っていない。docs/fidelity.md は値そのものは
- * 記録しているが（「不変量 6 の許容差」）、なぜ `1e-9` かは書いていない。
- *
- * **固定の絶対値なので、残高が大きいほど厳しい検査になる。** 実測では残高の大きさが
- * 約 `8.39e6`（= `2^23`）を超えると `1e-9` が 1 ulp を下回る。これは不変量 5 で
- * 実際に起きた破れ方と同じ形である（docs/fidelity.md の「不変量 5 と `fillOrder` の
- * クランプ」。あちらは `startAmount > 8192` が閾値だった）。
- *
- * ただし**遷移関数だけを通って誤判定になる具体例は作れていない**ので、不変量 5 のように
- * 大きさへ比例させる変更は入れていない（docs/fidelity.md に未確定として記録した）。
- * 推測で許容差を動かすと、今度は本物の違反を見逃す側へ倒れる。
+ * 不変量 6（残高が負でない・ロックが残高を超えない）の許容差の絶対項。金額が小さい側の床。
  */
 const BALANCE_ABS_TOL = 1e-9;
+
+/**
+ * 不変量 6 の許容差の相対項の係数。約定 1 件が残高とロックの差へ持ち込む丸め誤差の上界
+ * （`balanceTolerances()` の項に内訳）に対する余裕を含む。
+ */
+const BALANCE_REL_TOL = 4 * Number.EPSILON;
 
 /**
  * 合計が `executedAmount` / `executedNotional` と一致していないか。
@@ -111,6 +106,67 @@ function quantityLimitViolations(state: PaperState): string[] {
     }
   }
   return violations;
+}
+
+/**
+ * 不変量 6 の許容差を資産ごとに返す。
+ *
+ * 「ロック <= 残高」は実数の不等式で、倍精度では両辺が別々に丸まる。残高は約定のたびに
+ * 代金を足し引きした結果で、ロックは残量から毎回計算し直す。残高を使い切る買いを部分約定
+ * させると、実数では等しい両辺が丸めの分だけずれる（残高 `8410080` を使い切る数量 `8.4`・
+ * 価格 `1000000` の買いに `0.1` を約定させると、ロックが残高を `1.9e-9` 上回る）。固定の
+ * 絶対値だけで判定すると、遷移関数だけを通って作った状態が違反になり、次の起動が止まる。
+ *
+ * 誤差の大きさは、いまの残高ではなく、**過去に扱った金額の大きさ**で決まる。大きな残高から
+ * 約定を重ねて残高が小さくなっても、途中の丸め誤差は絶対値のまま残るからである。過去の
+ * 残高は「いまの残高 + その資産を動かした約定の合計」を超えないので、これを大きさに使う。
+ *
+ * 許容差 = `BALANCE_ABS_TOL + BALANCE_REL_TOL × (件数 + 1) × 大きさ`
+ *
+ * - 大きさ: `|残高| + ロック + その資産を動かした約定の金額の合計`。金額は、base なら数量、
+ *   quote なら `数量 × 価格 × (1 + 手数料率)`
+ * - 件数: その資産を動かした約定の数 + その資産をロックしている active な注文の数
+ *
+ * 約定 1 件が持ち込む誤差は、代金の計算（積・手数料・和）、残高の加減算、`executedAmount`
+ * の加算の丸めを合わせて、大きさの `3 × Number.EPSILON` 倍以下である。active な注文 1 件は、
+ * ロックの計算（積と和）で `2 × Number.EPSILON` 倍以下を持ち込む。取り消した注文と発注時の
+ * 残高の検査は誤差を残さない（残高も `executedAmount` も動かさないため）。
+ *
+ * 大きさが有限でなくなる状態（手で書いた巨大な値）では、絶対項だけで判定する。許容差が
+ * `Infinity` や `NaN` になると、比較がすべて偽になって違反を見逃すためである。
+ */
+function balanceTolerances(
+  state: PaperState,
+  locked: Record<string, number>,
+  feeRate: number,
+): (asset: string) => number {
+  const moved = new Map<string, number>();
+  const count = new Map<string, number>();
+  const add = (asset: string, amount: number) => {
+    moved.set(asset, (moved.get(asset) ?? 0) + Math.abs(amount));
+    count.set(asset, (count.get(asset) ?? 0) + 1);
+  };
+  for (const t of state.trades) {
+    const assets = pairAssets(t.pair);
+    if (!assets) continue;
+    add(assets[0], t.amount);
+    add(assets[1], t.amount * t.price * (1 + Math.abs(feeRate)));
+  }
+  for (const o of activeOrders(state)) {
+    const assets = pairAssets(o.pair);
+    if (!assets) continue;
+    // ロックに数える注文だけを数える（`computeLocked()` と同じ条件）。金額は `locked` の側で足す。
+    if (o.side === "sell") add(assets[0], 0);
+    else if (o.price != null) add(assets[1], 0);
+  }
+  return (asset) => {
+    const scale =
+      Math.abs(amountOf(state.balances, asset)) +
+      Math.abs(amountOf(locked, asset)) +
+      (moved.get(asset) ?? 0);
+    const relative = BALANCE_REL_TOL * ((count.get(asset) ?? 0) + 1) * scale;
+    return Number.isFinite(relative) ? BALANCE_ABS_TOL + relative : BALANCE_ABS_TOL;
+  };
 }
 
 /**
@@ -195,14 +251,16 @@ export function invariantViolations(
   }
 
   const locked = computeLocked(state, feeRate);
+  const toleranceOf = balanceTolerances(state, locked, feeRate);
   const keys = new Set([...Object.keys(state.balances), ...Object.keys(locked)]);
   for (const k of keys) {
     const total = amountOf(state.balances, k);
     const lockedAmount = amountOf(locked, k);
-    if (total < -BALANCE_ABS_TOL) {
+    const tolerance = toleranceOf(k);
+    if (total < -tolerance) {
       violations.push(`6: balance[${k}]=${total} is negative`);
     }
-    if (lockedAmount - total > BALANCE_ABS_TOL) {
+    if (lockedAmount - total > tolerance) {
       violations.push(`6: locked[${k}]=${lockedAmount} exceeds balance=${total}`);
     }
   }

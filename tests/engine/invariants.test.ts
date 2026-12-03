@@ -1,7 +1,15 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { invariantViolations, preconditionViolations } from "../../src/engine/invariants.ts";
-import { activeOrders, isTerminal, type PaperState, remainingOf } from "../../src/engine/state.ts";
+import {
+  activeOrders,
+  amountOf,
+  computeLocked,
+  DEFAULT_TAKER_FEE_RATE,
+  isTerminal,
+  type PaperState,
+  remainingOf,
+} from "../../src/engine/state.ts";
 import { cancelOrder, fillOrder, placeOrder, rejectOrder } from "../../src/engine/transitions.ts";
 import { buildOrder, buildState, buildTrade } from "./helpers.ts";
 
@@ -271,6 +279,118 @@ describe("invariants", () => {
     });
     const violations = invariantViolations(state, 0);
     expect(violations.some((v) => v.startsWith("5: order 1 trades="))).toBe(true);
+  });
+
+  /**
+   * 不変量 6 の許容差（docs/fidelity.md の「不変量 6 の許容差」）。残高は約定のたびに代金を
+   * 引いた結果で、ロックは残量から計算し直すので、残高を使い切る注文を部分約定させると
+   * 両者が丸めの分だけずれる。固定の `1e-9` だけで判定していたころは、遷移関数だけを通った
+   * 状態が違反になり、書き出した状態ファイルを次の起動で読めなかった。
+   */
+  describe("不変量 6 の許容差", () => {
+    const FEE = DEFAULT_TAKER_FEE_RATE;
+
+    /** 残高 `8410080` を使い切る買い（数量 `8.4`、価格 `1000000`）に `0.1` を約定させた状態。 */
+    function exhaustingBuyPartiallyFilled(): PaperState {
+      const seed = buildState({ balances: { jpy: 8_410_080 } });
+      const placed = placeOrder(
+        seed,
+        { pair: "btc_jpy", side: "buy", type: "limit", amount: 8.4, price: 1_000_000 },
+        NOW,
+        undefined,
+        FEE,
+      );
+      if (!placed.success) throw new Error(placed.error);
+      expect(invariantViolations(placed.data.state, FEE)).toEqual([]);
+      const filled = fillOrder(placed.data.state, "1", 1_000_000, 0.1, NOW, FEE);
+      if (!filled.success) throw new Error(filled.error);
+      return filled.data.state;
+    }
+
+    it("hold when a buy that uses the whole balance is partially filled", () => {
+      const state = exhaustingBuyPartiallyFilled();
+      // ロックが残高を上回る差が、実際に 1e-9 を超えていること（境界を踏んでいる確認）。
+      const gap = amountOf(computeLocked(state, FEE), "jpy") - amountOf(state.balances, "jpy");
+      expect(gap).toBeGreaterThan(1e-9);
+      expect(gap).toBeLessThan(1e-8);
+      expect(invariantViolations(state, FEE)).toEqual([]);
+    });
+
+    it("hold while an order that uses the whole balance is filled in many parts", () => {
+      fc.assert(
+        fc.property(
+          fc.record({
+            side: fc.constantFrom("buy" as const, "sell" as const),
+            price: fc.integer({ min: 1, max: 100_000_000 }),
+            units: fc.integer({ min: 1, max: 100_000_000 }),
+            fills: fc.array(fc.integer({ min: 1, max: 9999 }), { maxLength: 60 }),
+          }),
+          ({ side, price, units, fills }) => {
+            const amount = units / 10000;
+            // 買いは代金（手数料込み）ちょうど、売りは数量ちょうどの残高から始める。
+            const balances: Record<string, number> =
+              side === "buy" ? { jpy: price * amount * (1 + FEE) } : { jpy: 0, btc: amount };
+            const placed = placeOrder(
+              buildState({ balances }),
+              { pair: "btc_jpy", side, type: "limit", amount, price },
+              NOW,
+              undefined,
+              FEE,
+            );
+            if (!placed.success) throw new Error(placed.error);
+            let state = placed.data.state;
+            for (const f of fills) {
+              const order = state.orders[0]!;
+              if (isTerminal(order)) break;
+              const rem = remainingOf(order);
+              // 残量の f/10000 を数量の格子へ丸める。残量に近ければ残量すべてにする
+              // （`POST /_control/orders/:id/fill` と同じ扱い）。
+              let part = Math.round(rem * f) / 10000;
+              if (part <= 0) part = 0.0001;
+              if (part > rem - 0.00005) part = rem;
+              const r = fillOrder(state, "1", price, part, NOW, FEE);
+              if (!r.success) throw new Error(r.error);
+              state = r.data.state;
+              expect(invariantViolations(state, FEE)).toEqual([]);
+            }
+          },
+        ),
+        { numRuns: 300 },
+      );
+    });
+
+    it("still flags a small shortfall on a state without trades", () => {
+      const state = buildState({
+        balances: { jpy: 0, btc: 1 - 1e-8 },
+        orders: [buildOrder({ side: "sell", price: 100, startAmount: 1 })],
+      });
+      expect(invariantViolations(state, FEE)).toEqual([
+        "6: locked[btc]=1 exceeds balance=0.99999999",
+      ]);
+    });
+
+    it("still flags a shortfall of 0.01 jpy on a large balance", () => {
+      const state = exhaustingBuyPartiallyFilled();
+      const short = { ...state, balances: { ...state.balances, jpy: 8_309_959.99 } };
+      const violations = invariantViolations(short, FEE);
+      expect(violations).toHaveLength(1);
+      expect(violations[0]).toMatch(/^6: locked\[jpy\]=8309960\.\d+ exceeds balance=8309959\.99$/);
+    });
+
+    it("still flags a slightly negative balance", () => {
+      const state = buildState({ balances: { jpy: -1e-8 } });
+      expect(invariantViolations(state, FEE)).toContain("6: balance[jpy]=-1e-8 is negative");
+    });
+
+    // 大きさが有限でなくなると許容差も Infinity になり、比較がすべて偽になる。
+    it("falls back to the absolute tolerance when the scale is not finite", () => {
+      const state = buildState({
+        balances: { jpy: 0 },
+        orders: [buildOrder({ side: "buy", price: 100, startAmount: 1 })],
+        trades: [buildTrade({ orderId: "1", amount: 1e200, price: 1e200 })],
+      });
+      expect(invariantViolations(state, 0)).toContain("6: locked[jpy]=100 exceeds balance=0");
+    });
   });
 
   it("hold after random place/fill/cancel/reject sequences", () => {
