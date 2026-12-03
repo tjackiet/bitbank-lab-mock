@@ -31,6 +31,10 @@ export const TransitionError = {
   TRADE_SEQ_EXHAUSTED: "TRADE_SEQ_EXHAUSTED",
 } as const;
 
+export type TransitionErrorCode = (typeof TransitionError)[keyof typeof TransitionError];
+
+type TransitionResult = Result<TransitionOk, TransitionErrorCode>;
+
 /** 安全整数を外れると + 1 が飽和して同じ id を配り続けるので、配る側で止める（読み込み時の検査では防げない）。 */
 function canIssue(seq: number): boolean {
   return Number.isSafeInteger(seq);
@@ -50,11 +54,11 @@ export type TransitionOk = {
   trade?: TradeRecord;
 };
 
-function ok(data: TransitionOk): Result<TransitionOk> {
+function ok(data: TransitionOk): TransitionResult {
   return { success: true, data };
 }
 
-function fail(error: string): Result<TransitionOk> {
+function fail(error: TransitionErrorCode): TransitionResult {
   return { success: false, error };
 }
 
@@ -72,7 +76,7 @@ export function placeOrder(
   now: string,
   marketPrice?: number,
   feeRate: number = DEFAULT_TAKER_FEE_RATE,
-): Result<TransitionOk> {
+): TransitionResult {
   const assets = pairAssets(input.pair);
   if (!assets) return fail(TransitionError.INVALID_PAIR);
   if (!Number.isFinite(input.amount) || input.amount <= 0 || input.amount > MAX_QUANTITY) {
@@ -132,7 +136,7 @@ export function fillOrder(
   amount: number,
   at: string,
   feeRate: number = DEFAULT_TAKER_FEE_RATE,
-): Result<TransitionOk> {
+): TransitionResult {
   const current = state.orders.find((o) => o.id === orderId);
   if (!current) return fail(TransitionError.ORDER_NOT_FOUND);
   if (!isActive(current)) return fail(TransitionError.ORDER_NOT_ACTIVE);
@@ -210,7 +214,7 @@ export function fillOrder(
   });
 }
 
-export function cancelOrder(state: PaperState, orderId: string, at: string): Result<TransitionOk> {
+export function cancelOrder(state: PaperState, orderId: string, at: string): TransitionResult {
   const current = state.orders.find((o) => o.id === orderId);
   if (!current) return fail(TransitionError.ORDER_NOT_FOUND);
   if (isTerminal(current)) return fail(TransitionError.ORDER_NOT_ACTIVE);
@@ -227,7 +231,7 @@ export function cancelOrder(state: PaperState, orderId: string, at: string): Res
 }
 
 /** /_control/ 専用で互換ルートからは呼ばない。PARTIALLY_FILLED を受け付けないのは不変量 2 のため。 */
-export function rejectOrder(state: PaperState, orderId: string, at: string): Result<TransitionOk> {
+export function rejectOrder(state: PaperState, orderId: string, at: string): TransitionResult {
   const current = state.orders.find((o) => o.id === orderId);
   if (!current) return fail(TransitionError.ORDER_NOT_FOUND);
   if (current.status !== "UNFILLED" && current.status !== "INACTIVE") {

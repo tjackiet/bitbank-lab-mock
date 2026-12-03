@@ -61,6 +61,24 @@ const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000;
 /** applyFill が約定時刻に足す 1 分（ONE_MIN_MS）とそろえている。 */
 const CANDLE_MS = 60_000;
 
+const ISO_DATETIME_WITH_OFFSET_RE =
+  /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function isCalendarDate(year: number, month: number, day: number): boolean {
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return days !== undefined && day >= 1 && day <= days;
+}
+
+/** Date.parse はタイムゾーンの無い日時をサーバのローカル時刻で読むので、Z か ±hh:mm が無ければ NaN にする。 */
+function parseIsoWithOffset(s: string): number {
+  const m = ISO_DATETIME_WITH_OFFSET_RE.exec(s);
+  if (!m) return Number.NaN;
+  // Date.parse は 2 月 30 日のような存在しない日付を翌月へ繰り越すので、日付は先に確かめる。
+  if (!isCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]))) return Number.NaN;
+  return Date.parse(s);
+}
+
 type TickBounds = {
   defaultTimestamp: number;
   minTimestamp: number | null;
@@ -273,7 +291,7 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
     } else if (body.lastTickAt !== undefined) {
       const raw = body.lastTickAt;
       if (typeof raw === "number") ms = raw;
-      else if (typeof raw === "string") ms = Date.parse(raw);
+      else if (typeof raw === "string") ms = parseIsoWithOffset(raw);
       else return reply.code(400).send({ error: "INVALID_CLOCK" });
       maxMs = (virtual ? lastMs : realNowMs) + MAX_CLOCK_AHEAD_MS;
     } else {

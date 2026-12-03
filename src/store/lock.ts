@@ -31,12 +31,14 @@ function isAlive(pid: number): boolean {
 
 type Holder = { pid: number; host: string | null; token: string | null };
 
-async function readHolder(lockPath: string): Promise<Holder | null> {
+/** ファイルが無ければ "missing"、pid が読めなければ null を返す。ENOENT 以外の読み取りの失敗は投げる。 */
+async function readHolder(lockPath: string): Promise<Holder | "missing" | null> {
   let raw: string;
   try {
     raw = await readFile(lockPath, "utf8");
-  } catch {
-    return null;
+  } catch (e) {
+    if (errorCode(e) === "ENOENT") return "missing";
+    throw e;
   }
   const [pidLine = "", hostLine = "", tokenLine = ""] = raw.split("\n");
   const pid = Number(pidLine.trim());
@@ -44,8 +46,13 @@ async function readHolder(lockPath: string): Promise<Holder | null> {
   return { pid, host: hostLine.trim() || null, token: tokenLine.trim() || null };
 }
 
-async function readHolderPid(lockPath: string): Promise<number | null> {
-  return (await readHolder(lockPath))?.pid ?? null;
+/** 読めないときは pid が読めないのと同じに扱い、奪わない。 */
+async function readOthersHolder(lockPath: string): Promise<Holder | "missing" | null> {
+  try {
+    return await readHolder(lockPath);
+  } catch {
+    return null;
+  }
 }
 
 /** パスではなく識別子で見分ける。パスだと同じファイルを指す別のパスがすり抜ける。 */
@@ -150,11 +157,15 @@ async function createLockFile(lockPath: string, token: string): Promise<void> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     if (await tryCreate(lockPath, token)) {
       // 奪い合いで別プロセスに作り直されていないか読み直す。競合の窓を狭めるだけで、無くせはしない。
-      if ((await readHolder(lockPath))?.token === token) return;
+      // 読めないときは投げる。周回を続けると、自分が書いたロックファイルを生きているプロセスのものと判定して起動に失敗する。
+      const mine = await readHolder(lockPath);
+      if (mine !== "missing" && mine?.token === token) return;
       continue;
     }
 
-    const holder = await readHolder(lockPath);
+    const holder = await readOthersHolder(lockPath);
+    // 保持プロセスが手放した直後なので、作り直しを試す。
+    if (holder === "missing") continue;
     // pid が読めない間は奪わない。相手が `wx` で作った直後かもしれない。
     if (holder === null) throw new StateLockedError(lockPath, null);
     if (!leftBySamePid(holder) && isAlive(holder.pid)) {
@@ -168,7 +179,8 @@ async function createLockFile(lockPath: string, token: string): Promise<void> {
     }
   }
 
-  throw new StateLockedError(lockPath, await readHolderPid(lockPath));
+  const last = await readOthersHolder(lockPath);
+  throw new StateLockedError(lockPath, last === "missing" || last === null ? null : last.pid);
 }
 
 function makeLock(lockPath: string, token: string): StateLock {
