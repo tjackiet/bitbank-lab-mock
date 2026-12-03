@@ -22,6 +22,8 @@ export const STARTUP_TIMEOUT_MS = 20_000;
  * 残る**（実際に残り、後続の実行を壊した）。`--import` なら 1 プロセスなので、
  * `child.pid` がそのままサーバの pid になり、後始末も確実に効く。
  */
+const closed = new WeakMap<ChildProcess, Promise<void>>();
+
 export function spawnServer(env: NodeJS.ProcessEnv, args: string[] = []): ChildProcess {
   const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts", ...args], {
     env: { ...process.env, ...env },
@@ -30,6 +32,8 @@ export function spawnServer(env: NodeJS.ProcessEnv, args: string[] = []): ChildP
   // 標準エラーは `pipe` にしたまま誰も読まないと、出力がバッファを埋めた時点で
   // 子が write で止まる。下の `collectStderr()` が必ず読み出す。
   child.stderr?.setEncoding("utf8");
+  // `close` は 1 度しか出ないので、起こした時点で待ち受けておく（`waitForClose()` が使う）。
+  closed.set(child, new Promise((resolve) => child.once("close", () => resolve())));
   return child;
 }
 
@@ -100,6 +104,20 @@ export function waitUntilListening(child: ChildProcess): Promise<string> {
 export function waitForExit(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => child.once("exit", () => resolve()));
+}
+
+/**
+ * 子プロセスが終わり、標準出力と標準エラーを最後まで読み切るまで待つ。
+ *
+ * **終了直後に `collectStderr()` の中身を見るテストは、`waitForExit()` ではなくこちらで待つ。**
+ * `exit` はプロセスが終わった時点で出るので、パイプに残った出力がまだ届いていないことがある。
+ * 「このメッセージが出る」は届くまで待てば済むが、「この文字列が出ない」は全部が届いた後で
+ * ないと確かめられない。`close` は出力の読み出しが終わってから出る。
+ */
+export function waitForClose(child: ChildProcess): Promise<void> {
+  const promise = closed.get(child);
+  if (!promise) throw new Error("spawnServer() で起こした子プロセスを渡すこと");
+  return promise;
 }
 
 /**

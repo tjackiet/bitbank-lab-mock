@@ -408,6 +408,86 @@ describe("invariant preconditions", () => {
     expect(preconditionViolations(state)).toEqual(["start-amount: order 1 startAmount=0"]);
   });
 
+  // 発注と約定が受け付けない値は、状態ファイルに手で書いてあっても通さない。
+  it("flag an order whose amount, price or notional exceeds the limit", () => {
+    const amount = buildState({ orders: [buildOrder({ startAmount: 1e16, price: 1 })] });
+    expect(preconditionViolations(amount)).toEqual([
+      "quantity-limit: order 1 startAmount=10000000000000000",
+    ]);
+
+    const price = buildState({ orders: [buildOrder({ price: 1e16 })] });
+    expect(preconditionViolations(price)).toEqual([
+      "quantity-limit: order 1 price=10000000000000000",
+    ]);
+
+    // 数量も価格も上限以下で、代金だけが超える。
+    const notional = buildState({ orders: [buildOrder({ startAmount: 1e8, price: 1e8 })] });
+    expect(preconditionViolations(notional)).toEqual([
+      "quantity-limit: order 1 price=100000000 startAmount=100000000",
+    ]);
+  });
+
+  // 数量と価格の両方が超えるときは 2 件で、代金は重ねて出さない。
+  it("do not report the notional when the amount or the price is already over", () => {
+    const state = buildState({ orders: [buildOrder({ startAmount: 1e16, price: 1e16 })] });
+    expect(preconditionViolations(state)).toEqual([
+      "quantity-limit: order 1 startAmount=10000000000000000",
+      "quantity-limit: order 1 price=10000000000000000",
+    ]);
+  });
+
+  it("flag a trade whose amount, price or notional exceeds the limit", () => {
+    const over = (trade: Parameters<typeof buildTrade>[0]) =>
+      preconditionViolations(buildState({ trades: [buildTrade(trade)] }));
+    expect(over({ amount: 1e16, price: 1 })).toEqual([
+      "quantity-limit: trade 1 amount=10000000000000000",
+    ]);
+    expect(over({ price: 1e16 })).toEqual(["quantity-limit: trade 1 price=10000000000000000"]);
+    expect(over({ amount: 1e8, price: 1e8 })).toEqual([
+      "quantity-limit: trade 1 price=100000000 amount=100000000",
+    ]);
+    expect(over({ amount: 1e16, price: 1e16 })).toEqual([
+      "quantity-limit: trade 1 amount=10000000000000000",
+      "quantity-limit: trade 1 price=10000000000000000",
+    ]);
+  });
+
+  // 上限ちょうどは発注も約定も受け付けるので、違反にしない。成行は `price` が null。
+  it("accept values at the limit and market orders without a price", () => {
+    const state = buildState({
+      orders: [
+        buildOrder({ id: "1", startAmount: 1e15, price: 1 }),
+        buildOrder({ id: "2", startAmount: 1, price: 1e15 }),
+        buildOrder({ id: "3", type: "market", price: null, startAmount: 1e15 }),
+      ],
+      trades: [buildTrade({ tradeId: "1", amount: 1e15, price: 1 })],
+    });
+    expect(preconditionViolations(state)).toEqual([]);
+  });
+
+  // 残高は約定を重ねれば遷移関数だけで上限を超え得るので、前提にしない。上限いっぱいの
+  // 残高（reset が受け付ける最大）から売りを 1 件約定させると、jpy が上限を超える。
+  it("do not bound balances, which fills can push past the limit", () => {
+    const seed = buildState({ balances: { jpy: 1e15, btc: 1 } });
+    const placed = placeOrder(
+      seed,
+      { pair: "btc_jpy", side: "sell", type: "limit", price: 5_000_000, amount: 1 },
+      "2026-01-01T00:00:00.000Z",
+    );
+    if (!placed.success || !placed.data.order) throw new Error("発注に失敗した");
+    const filled = fillOrder(
+      placed.data.state,
+      placed.data.order.id,
+      5_000_000,
+      1,
+      "2026-01-01T00:01:00.000Z",
+    );
+    if (!filled.success) throw new Error(filled.error);
+    expect(filled.data.state.balances.jpy).toBeGreaterThan(1e15);
+    expect(preconditionViolations(filled.data.state)).toEqual([]);
+    expect(invariantViolations(filled.data.state)).toEqual([]);
+  });
+
   // 読み込みで前提を検査しても、起動後に遷移関数が前提を壊すなら意味がない。発注は
   // `String(nextOrderSeq)` を配って採番を 1 進めるだけなので、前提を満たす状態から
   // 始まる限り重複は生まれない。不変量と同じランダムな操作列で確かめる。

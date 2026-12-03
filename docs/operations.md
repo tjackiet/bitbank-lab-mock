@@ -73,9 +73,9 @@ curl -s "localhost:14000$P" -H "ACCESS-KEY: dummy" -H "ACCESS-REQUEST-TIME: $T" 
 - JSON が壊れている
 - スキーマに合わない
 - [`fidelity.md`](fidelity.md) の「状態の不変量（PaperState v3）」のうち、単一の状態から判定できるもの（不変量 1〜3・5・6）を破っている
-- 不変量の前提を破っている（注文 ID か trade ID が重複している、次に振る番号が既存の ID 以下、発注量が正でない）
+- 不変量の前提を破っている（注文 ID か trade ID が重複している、次に振る番号が既存の ID 以下、発注量が正でない、注文か約定の数量・価格・代金が上限 `1e15` を超えている）
 
-エラーには、破れた不変量の番号と、その対象を特定する識別子が出ます（不変量 1〜3・5 は注文 ID、注文の無い trade は trade ID、不変量 6 は資産キー）。前提を破っているときは `paper state violates invariant preconditions: …` と出て、番号の代わりに前提の名前（`order-id` / `trade-id` / `order-seq` / `trade-seq` / `start-amount`）が付きます。
+エラーには、破れた不変量の番号と、その対象を特定する識別子が出ます（不変量 1〜3・5 は注文 ID、注文の無い trade は trade ID、不変量 6 は資産キー）。前提を破っているときは `paper state violates invariant preconditions: …` と出て、番号の代わりに前提の名前（`order-id` / `trade-id` / `order-seq` / `trade-seq` / `start-amount` / `quantity-limit`）が付きます。
 
 ```
 Error: paper state violates invariants: 6 violation(s): 1: order 1 executedAmount=0.005 startAmount=0.001; 2: order 1 status=UNFILLED executedAmount=0.005; 5: order 1 trades=0 executedAmount=0.005; 5: order 1 tradeNotional=0 executedNotional=25000; 6: balance[jpy]=-500000 is negative; 6: locked[jpy]=-20024 exceeds balance=-500000
@@ -98,7 +98,7 @@ v1 / v2 の状態ファイルを v3 へ移行した結果が不変量を破っ�
 
 同じ状態ファイルを 2 つのプロセスから使うことはできません。起動時に `<状態ファイル>.lock` を取得し、動いているプロセスがすでに持っていれば起動しません。並列にシナリオを実行するときは `BITBANK_MOCK_STATE_PATH` をシナリオごとに分けてください。
 
-`SIGKILL` などでロックが残った場合は、次の起動時に、ロックに書かれた pid のプロセスが動いているかを調べ、動いていなければ取り直します。このときは手で消す必要はありません。その pid を別のプロセスが使っているとき（コンテナの再起動などで、起動するプロセス自身が同じ pid になったときを含む）と、pid を読み取れないときは起動しません。前のサーバが動いていないことを確かめてから、`<状態ファイル>.lock` を消してください。ロックは二重起動を防ぐためのもので、競合を完全には防げません（2 つのプロセスが、残ったロックを同時に取りに行く余地があります）。詳しくは [`fidelity.md`](fidelity.md) の「同一状態ファイルの多重起動」節を見てください。
+`SIGKILL` などでロックが残った場合は、次の起動時に、ロックに書かれた pid のプロセスが動いているかを調べ、動いていなければ取り直します。このときは手で消す必要はありません。コンテナの再起動などで、起動するプロセス自身がロックと同じ pid になったときも、ロックに書かれたホスト名が同じなら取り直します。その pid を別のプロセスが使っているとき、pid は自分と同じでもホスト名が違うとき（コンテナを作り直したときなど）、pid を読み取れないときは起動しません。前のサーバが動いていないことを確かめてから、`<状態ファイル>.lock` を消してください。ロックは二重起動を防ぐためのもので、競合を完全には防げません（2 つのプロセスが、残ったロックを同時に取りに行く余地があります。別のコンテナや別のホストのプロセスが動いているかも判定できません）。詳しくは [`fidelity.md`](fidelity.md) の「同一状態ファイルの多重起動」節を見てください。
 
 ## MCP からモックまでを通す確認
 

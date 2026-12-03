@@ -6,6 +6,7 @@ import {
   isTerminal,
   type PaperState,
 } from "./state.ts";
+import { MAX_QUANTITY } from "./transitions.ts";
 
 /**
  * 不変量 5 の `amount` の合計に使う許容差の絶対項。大きさが 1 前後より小さい側の床。
@@ -68,6 +69,48 @@ const BALANCE_ABS_TOL = 1e-9;
 function sumMismatch(sum: number, expected: number, absTol: number): boolean {
   const scale = Math.max(Math.abs(sum), Math.abs(expected));
   return Math.abs(sum - expected) > absTol + SUM_REL_TOL * scale;
+}
+
+/**
+ * 数量・価格・代金（数量 × 価格）が上限（`MAX_QUANTITY`）を超える注文と trade を並べる。
+ *
+ * 見るのは、`placeOrder` と `fillOrder`（`src/engine/transitions.ts`）が同じ式で保証して
+ * いる値だけである。注文は `startAmount`、`price`、`price × startAmount`。trade は
+ * `amount`、`price`、`price × amount`。数量か価格が単独で超えていれば、代金は並べない
+ * （同じ原因を 2 回出さないため）。
+ *
+ * 見ないものが 2 つある。
+ *
+ * - **残高。** 約定のたびに代金が加わるので、上限以下の約定を重ねるだけで上限を超え得る。
+ *   ここで違反にすると、モック自身が書いた状態ファイルを読めなくなる。
+ * - **`executedNotional`。** 売りの指値は注文価格より高く約定できるので、同じ理由で
+ *   上限を超え得る。値そのものは不変量 5 が trade の合計と突き合わせる。
+ */
+function quantityLimitViolations(state: PaperState): string[] {
+  const violations: string[] = [];
+  for (const o of state.orders) {
+    const amountOver = o.startAmount > MAX_QUANTITY;
+    const priceOver = o.price !== null && o.price > MAX_QUANTITY;
+    if (amountOver) {
+      violations.push(`quantity-limit: order ${o.id} startAmount=${o.startAmount}`);
+    }
+    if (priceOver) violations.push(`quantity-limit: order ${o.id} price=${o.price}`);
+    if (!amountOver && !priceOver && o.price !== null && o.price * o.startAmount > MAX_QUANTITY) {
+      violations.push(
+        `quantity-limit: order ${o.id} price=${o.price} startAmount=${o.startAmount}`,
+      );
+    }
+  }
+  for (const t of state.trades) {
+    const amountOver = t.amount > MAX_QUANTITY;
+    const priceOver = t.price > MAX_QUANTITY;
+    if (amountOver) violations.push(`quantity-limit: trade ${t.tradeId} amount=${t.amount}`);
+    if (priceOver) violations.push(`quantity-limit: trade ${t.tradeId} price=${t.price}`);
+    if (!amountOver && !priceOver && t.price * t.amount > MAX_QUANTITY) {
+      violations.push(`quantity-limit: trade ${t.tradeId} price=${t.price} amount=${t.amount}`);
+    }
+  }
+  return violations;
 }
 
 /**
@@ -214,9 +257,9 @@ function seqViolations(kind: "order" | "trade", seq: number, ids: string[]): str
  * （docs/fidelity.md の「状態の不変量（PaperState v3）」）。ここで見るのは、その 6 本の主張と
  * `invariantViolations()` の検査が意味を持つために必要な前提である。だから関数を分け、返す
  * 文字列の前置きも不変量の番号ではなく前提の名前（`order-id` / `trade-id` / `order-seq` /
- * `trade-seq` / `start-amount`）にしてある。
+ * `trade-seq` / `start-amount` / `quantity-limit`）にしてある。
  *
- * 見るのは 3 つ。
+ * 見るのは次のとおり。
  *
  * - **注文 id / trade id の一意性。** 同じ id のレコードが 2 件あると `replaceOrder()`
  *   （`src/engine/transitions.ts`）が id 一致の全件を置き換えるので、active な方への約定が
@@ -230,6 +273,11 @@ function seqViolations(kind: "order" | "trade", seq: number, ids: string[]): str
  * - **`startAmount > 0`。** 不変量 3（`FULLY_FILLED` ⇔ `executedAmount == startAmount`）が
  *   条件に含む前提。`startAmount == 0` の注文は残量 0 のまま永遠に active で、`fillOrder` が
  *   非正の量を断るので約定させる手段が無い。
+ * - **数量・価格・代金が上限（`MAX_QUANTITY`）以下。** 発注と約定は上限を超える値を
+ *   受け付けないので、遷移関数を通った注文と trade は必ず満たす。状態ファイルに手で書いた
+ *   値だけが破る。破れた注文は `fillOrder` が代金の超過で約定させず、応答の文字列も
+ *   `1e21` 以上で指数表記になる。残高は見ない（約定の積み重ねで、遷移関数だけを通っても
+ *   上限を超え得るため。上の `quantityLimitViolations()`）。
  *
  * 返す文字列は `<前提の名前>: <対象を特定する識別子と値>` の形で、そのまま起動失敗の
  * メッセージに載る（`src/engine/persist.ts` の `loadState()`）。
@@ -265,6 +313,8 @@ export function preconditionViolations(state: PaperState): string[] {
       violations.push(`start-amount: order ${o.id} startAmount=${o.startAmount}`);
     }
   }
+
+  violations.push(...quantityLimitViolations(state));
 
   return violations;
 }

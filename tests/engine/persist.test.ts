@@ -487,6 +487,29 @@ describe("読み込み時の前提の検査", () => {
     );
   });
 
+  // 発注が受け付けない数量を手で書いた状態。約定させると代金が上限を超えるので、
+  // `fillOrder` が毎回失敗して注文が残り続ける。
+  it("数量が上限を超える注文を含む state では fail-closed になる", async () => {
+    const state = buildState({
+      balances: { jpy: 10_000_000, btc: 1e16 },
+      orders: [buildOrder({ side: "sell", startAmount: 1e16, price: 1 })],
+    });
+    await writeFile(path, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
+
+    const r = await loadState(path);
+    expect(r.success).toBe(false);
+    if (r.success) throw new Error("unreachable");
+    expect(r.error).toContain("paper state violates invariant preconditions");
+    expect(r.error).toContain("quantity-limit: order 1 startAmount=10000000000000000");
+  });
+
+  // 残高は検査しない。上限を超える残高は約定の積み重ねでも生じるので、読めないと困る。
+  it("残高が上限を超えていても読める", async () => {
+    const state = buildState({ balances: { jpy: 2e15 } });
+    await writeFile(path, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
+    expect(await loadState(path)).toEqual({ success: true, data: state });
+  });
+
   // 前提を落とすときは不変量の違反を並べない（id が重複していると `5: order 1 ...` が
   // どちらのレコードの話か定まらないため）。
   it("前提が破れているときは不変量の違反を並べない", async () => {
