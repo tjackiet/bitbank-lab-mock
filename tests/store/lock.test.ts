@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -131,13 +131,17 @@ describe("acquireStateLock", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("ロックファイルを作り、自分の pid とホスト名を書く", async () => {
+  it("ロックファイルを作り、自分の pid とホスト名と識別子を書く", async () => {
     const lock = await acquireStateLock(statePath);
     held.push(lock);
 
     expect(lock.path).toBe(stateLockPath(statePath));
     expect(lock.path).toBe(`${statePath}.lock`);
-    expect(await readFile(lock.path, "utf8")).toBe(`${process.pid}\n${hostname()}\n`);
+    const lines = (await readFile(lock.path, "utf8")).split("\n");
+    expect(lines.slice(0, 2)).toEqual([String(process.pid), hostname()]);
+    // 3 行目は取得ごとに変わる識別子。値は決めず、空でないことだけを見る。
+    expect(lines[2]).toMatch(/^\S+$/);
+    expect(lines.slice(3)).toEqual([""]);
   });
 
   it("状態ファイルの階層がまだ無くても取れる", async () => {
@@ -161,6 +165,21 @@ describe("acquireStateLock", () => {
     expect(existsSync(lock.path)).toBe(true);
   });
 
+  it("別名のパス（シンボリックリンク）から来ても、持っているロックは奪わない", async () => {
+    // パスの文字列で「自分が持っているか」を見分けると、同じファイルを指す別のパスが
+    // すり抜けて、「前回のプロセスが残した、自分と同じ pid のロック」として奪ってしまう。
+    await mkdir(join(dir, "real"));
+    await symlink(join(dir, "real"), join(dir, "alias"));
+    const lock = await acquireStateLock(join(dir, "real", "state.json"));
+    held.push(lock);
+    const content = await readFile(lock.path, "utf8");
+
+    const e = await acquireStateLock(join(dir, "alias", "state.json")).catch((err: unknown) => err);
+    expect(e).toBeInstanceOf(StateLockedError);
+    expect((e as StateLockedError).holderPid).toBe(process.pid);
+    expect(await readFile(lock.path, "utf8")).toBe(content);
+  });
+
   it("同じプロセスの中で取得が並んでも、取れるのは 1 つだけ", async () => {
     // 片方が pid を書き終えた直後に、もう片方がそれを「残ったロック」と見て奪う順序を防ぐ。
     const results = await Promise.allSettled([
@@ -178,6 +197,17 @@ describe("acquireStateLock", () => {
    * 再起動後の自分の pid と一致し、生死を見ると必ず「生きている」と出る。
    */
   it("前回のプロセスが残した、自分と同じ pid・同じホスト名のロックは奪う", async () => {
+    // 識別子は前回のプロセスが作ったもので、このプロセスは持っていない。
+    const left = `${process.pid}\n${hostname()}\nleft-by-the-previous-process\n`;
+    await writeFile(stateLockPath(statePath), left, "utf8");
+
+    const lock = await acquireStateLock(statePath);
+    held.push(lock);
+    expect(await readFile(lock.path, "utf8")).not.toBe(left);
+    expect(await holderPidLine(lock.path)).toBe(String(process.pid));
+  });
+
+  it("識別子の行が無くても、自分と同じ pid・同じホスト名のロックは奪う", async () => {
     await writeFile(stateLockPath(statePath), `${process.pid}\n${hostname()}\n`, "utf8");
 
     const lock = await acquireStateLock(statePath);

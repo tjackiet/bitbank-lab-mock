@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { type FileHandle, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 
 /**
  * 状態ファイルの起動時排他。
@@ -11,7 +12,8 @@ import { dirname, resolve } from "node:path";
  * 相手の注文を丸ごと消す。order id も重複する。書き込みロックでは防げない（採番が
  * プロセスごとに分かれる以上、消失も重複も残る）が、起動時の排他は状況そのものを作らせない。
  *
- * ロックは `<状態ファイル>.lock` で、中身は 1 行目が保持プロセスの pid、2 行目がホスト名。
+ * ロックは `<状態ファイル>.lock` で、中身は 1 行目が保持プロセスの pid、2 行目がホスト名、
+ * 3 行目が取得ごとに作る識別子。
  * 取得は `wx` の原子性に頼る。`EEXIST` なら pid の生死を `process.kill(pid, 0)` で見て、
  * 死んでいれば奪う。奪わないと `SIGKILL` の後に二度と起動できないという、今より悪い
  * footgun になる。
@@ -22,6 +24,8 @@ import { dirname, resolve } from "node:path";
  * ホスト名も同じで、このプロセスがそのロックを持っていないときは、残ったロックとして奪う
  * （同じホストで同じ pid を持つプロセスは自分しか居ない）。ホスト名を見るのは、ボリュームを
  * 共有する 2 つのコンテナがどちらも pid 1 で動く場合に、相手のロックを奪わないためである。
+ * 「このプロセスが持っているか」は、ファイルに書いた識別子で見分ける。パスの文字列で
+ * 見分けると、シンボリックリンクなど同じファイルを指す別のパスがすり抜ける。
  *
  * **pid の名前空間をまたぐ排他は保証しない。** pid の生死はこのプロセスから見える範囲でしか
  * 判定できないので、別のコンテナや別のホストが持つロックは、同じ番号の pid がこちらに居なければ
@@ -76,8 +80,8 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** ロックファイルに書かれた保持プロセス。`host` はホスト名の行が無ければ `null`。 */
-type Holder = { pid: number; host: string | null };
+/** ロックファイルに書かれた保持プロセス。`host` と `token` は、その行が無ければ `null`。 */
+type Holder = { pid: number; host: string | null; token: string | null };
 
 /**
  * ロックファイルの中身から保持プロセスを読む。pid を読めない・数として解せない場合は `null`。
@@ -93,10 +97,10 @@ async function readHolder(lockPath: string): Promise<Holder | null> {
   } catch {
     return null;
   }
-  const [pidLine = "", hostLine = ""] = raw.split("\n");
+  const [pidLine = "", hostLine = "", tokenLine = ""] = raw.split("\n");
   const pid = Number(pidLine.trim());
   if (!Number.isInteger(pid) || pid <= 0) return null;
-  return { pid, host: hostLine.trim() || null };
+  return { pid, host: hostLine.trim() || null, token: tokenLine.trim() || null };
 }
 
 /** ロックファイルに書かれた pid。読めなければ `null`。 */
@@ -105,32 +109,37 @@ async function readHolderPid(lockPath: string): Promise<number | null> {
 }
 
 /**
- * このプロセスが持っている（または取得の途中にある）ロックのパス。
+ * このプロセスが持っている（または取得の途中にある）ロックの識別子。
  *
  * 自分と同じ pid のロックを「前回のプロセスが残したもの」と「いま自分が持っているもの」に
- * 分けるために要る。ファイルの中身はどちらも同じなので、ファイルからは区別できない。
+ * 分けるために要る。pid とホスト名はどちらも同じなので、取得ごとに作る識別子で区別する。
+ * 識別子は**ファイルへ書く前に**ここへ入れる。書いた後だと、同じプロセスの中で並んだ
+ * もう 1 つの取得が、書き終えた直後のロックを残りものとして奪える。
  */
-const heldByThisProcess = new Set<string>();
+const tokensHeldByThisProcess = new Set<string>();
 
 /**
- * 前回のプロセスが残した、自分と同じ pid のロックか。呼ぶのは `heldByThisProcess` に
- * 自分の取得を登録した後で、ここに来た時点でこのプロセスの他の取得は居ない。
+ * 前回のプロセスが残した、自分と同じ pid のロックか。
  *
- * ホスト名の行が無いロックは対象にしない（どのホストのものか分からないため）。
+ * ホスト名の行が無いロックは対象にしない（どのホストのものか分からないため）。識別子が
+ * このプロセスのものなら、いま自分が持っているロックなので対象にしない。
  */
 function leftBySamePid(holder: Holder): boolean {
-  return holder.pid === process.pid && holder.host !== null && holder.host === hostname();
+  if (holder.pid !== process.pid || holder.host === null || holder.host !== hostname()) {
+    return false;
+  }
+  return holder.token === null || !tokensHeldByThisProcess.has(holder.token);
 }
 
 /**
- * `wx` でロックを作り、自分の pid とホスト名を書く。既にあれば `false`。
+ * `wx` でロックを作り、自分の pid とホスト名と識別子を書く。既にあれば `false`。
  *
  * **pid を書けなかったときは、作ったロックファイルを消してから投げる。** 残すと中身が
  * 空のロックになり、`readHolderPid()` が `null` を返して以後どの起動も奪わない。つまり
  * ディスクが一杯になった一度きりの失敗で、**手でファイルを消すまで二度と起動できなくなる**。
  * 掃除は best effort で、消せなくても元の例外を返す（そちらが原因だから）。
  */
-async function tryCreate(lockPath: string): Promise<boolean> {
+async function tryCreate(lockPath: string, token: string): Promise<boolean> {
   let fh: FileHandle;
   try {
     fh = await open(lockPath, "wx");
@@ -139,7 +148,7 @@ async function tryCreate(lockPath: string): Promise<boolean> {
     throw e;
   }
   try {
-    await fh.writeFile(`${process.pid}\n${hostname()}\n`, "utf8");
+    await fh.writeFile(`${process.pid}\n${hostname()}\n${token}\n`, "utf8");
   } catch (e) {
     await discard(fh, lockPath);
     throw e;
@@ -200,32 +209,29 @@ export class StateLockedError extends Error {
  */
 export async function acquireStateLock(statePath: string): Promise<StateLock> {
   const lockPath = stateLockPath(statePath);
-  // このプロセスが既に持っている（か取得の途中にある）なら、ファイルを見ずに返す。
-  // 登録は最初の `await` より前に済ませるので、同じプロセスの中で 2 つの取得が並んでも、
-  // 片方がもう片方のロックを「自分と同じ pid の残りもの」として奪うことは無い。
-  const key = resolve(lockPath);
-  if (heldByThisProcess.has(key)) throw new StateLockedError(lockPath, process.pid);
-  heldByThisProcess.add(key);
+  // 識別子はファイルへ書く前に登録する（`tokensHeldByThisProcess` の注記）。
+  const token = randomUUID();
+  tokensHeldByThisProcess.add(token);
   try {
-    await createLockFile(lockPath);
+    await createLockFile(lockPath, token);
   } catch (e) {
-    heldByThisProcess.delete(key);
+    tokensHeldByThisProcess.delete(token);
     throw e;
   }
-  return makeLock(lockPath, key);
+  return makeLock(lockPath, token);
 }
 
 /** ロックファイルを作る。残ったロックは奪い、取れなければ `StateLockedError` を投げる。 */
-async function createLockFile(lockPath: string): Promise<void> {
+async function createLockFile(lockPath: string, token: string): Promise<void> {
   // 状態ファイルの階層は saveState() が最初の書き込みで作るので、初回起動ではまだ無い。
   // 耐久性は要らない（ロックは残っても次の起動が stale として奪う）ので fsync はしない。
   await mkdir(dirname(lockPath), { recursive: true });
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    if (await tryCreate(lockPath)) {
+    if (await tryCreate(lockPath, token)) {
       // 書いた直後に読み直す。stale の奪い合いで別プロセスに消され作り直されていたら、
-      // ここで自分の pid ではなくなる。窓を狭めるだけで、消してはいない（冒頭の注記）。
-      if ((await readHolderPid(lockPath)) === process.pid) return;
+      // ここで自分の識別子ではなくなる。窓を狭めるだけで、消してはいない（冒頭の注記）。
+      if ((await readHolder(lockPath))?.token === token) return;
       continue;
     }
 
@@ -249,7 +255,7 @@ async function createLockFile(lockPath: string): Promise<void> {
 }
 
 /** 取得済みのロックに、手放す口と「落ちても置き去りにしない」保険を付ける。 */
-function makeLock(lockPath: string, key: string): StateLock {
+function makeLock(lockPath: string, token: string): StateLock {
   let removed = false;
 
   // 例外で落ちる経路でも置き去りにしない。同期でしか動けないので unlinkSync を使う。
@@ -257,7 +263,7 @@ function makeLock(lockPath: string, key: string): StateLock {
   const onExit = () => {
     if (removed) return;
     removed = true;
-    heldByThisProcess.delete(key);
+    tokensHeldByThisProcess.delete(token);
     try {
       unlinkSync(lockPath);
     } catch {
@@ -278,7 +284,7 @@ function makeLock(lockPath: string, key: string): StateLock {
       // **消せてから**印を付け、exit の保険を外す。先に外すと、unlink が失敗した回に
       // 保険まで無効になって、ロックが確実に残る。
       removed = true;
-      heldByThisProcess.delete(key);
+      tokensHeldByThisProcess.delete(token);
       process.removeListener("exit", onExit);
     },
   };
