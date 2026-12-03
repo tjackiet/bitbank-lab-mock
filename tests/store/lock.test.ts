@@ -35,6 +35,10 @@ const fsFail = vi.hoisted(() => ({
   holdSecondUnlink: null as Promise<void> | null,
   /** `unlink()` の呼び出し回数。 */
   unlinkCalls: 0,
+  /** 次の `readFile()` 1 回だけ、ファイルを消してから `ENOENT` を投げる（保持プロセスが手放した直後）。 */
+  readGoneOnce: false,
+  /** 次の `readFile()` 1 回だけ `EIO` を投げる。 */
+  readFailOnce: false,
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -65,6 +69,15 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       });
     },
     readFile: async (...args: Parameters<typeof actual.readFile>) => {
+      if (fsFail.readGoneOnce) {
+        fsFail.readGoneOnce = false;
+        await actual.unlink(args[0] as string);
+        throw Object.assign(new Error("no such file or directory"), { code: "ENOENT" });
+      }
+      if (fsFail.readFailOnce) {
+        fsFail.readFailOnce = false;
+        throw Object.assign(new Error("input/output error"), { code: "EIO" });
+      }
       if (fsFail.read) {
         throw Object.assign(new Error("permission denied"), { code: "EACCES" });
       }
@@ -137,6 +150,8 @@ describe("acquireStateLock", () => {
     fsFail.unlinkGone = false;
     fsFail.holdSecondUnlink = null;
     fsFail.unlinkCalls = 0;
+    fsFail.readGoneOnce = false;
+    fsFail.readFailOnce = false;
     vi.restoreAllMocks();
     for (const lock of held.splice(0)) await lock.release();
     await rm(dir, { recursive: true, force: true });
@@ -542,6 +557,29 @@ describe("acquireStateLock", () => {
     await writeFile(stateLockPath(statePath), `${pid}\n`, "utf8");
 
     fsFail.unlinkGone = true;
+    const lock = await acquireStateLock(statePath);
+    held.push(lock);
+    expect(await holderPidLine(lock.path)).toBe(String(process.pid));
+  });
+
+  it("EEXIST の後で保持プロセスがロックファイルを消していたら、作り直して取る", async () => {
+    // 生きているプロセスのロックファイル。読む直前に手放されて ENOENT になる。
+    await writeFile(stateLockPath(statePath), `${process.ppid}\n`, "utf8");
+
+    fsFail.readGoneOnce = true;
+    const lock = await acquireStateLock(statePath);
+    held.push(lock);
+    expect(await holderPidLine(lock.path)).toBe(String(process.pid));
+  });
+
+  it("作った直後の読み直しが ENOENT 以外で失敗したら、その失敗を返す", async () => {
+    // 周回を続けると、自分が書いたロックファイルを生きているプロセスのものと判定して失敗する。
+    fsFail.readFailOnce = true;
+    const e = await acquireStateLock(statePath).catch((err: unknown) => err);
+    expect(e).not.toBeInstanceOf(StateLockedError);
+    expect((e as NodeJS.ErrnoException).code).toBe("EIO");
+
+    // 残ったロックファイルは、次の取得が奪える。
     const lock = await acquireStateLock(statePath);
     held.push(lock);
     expect(await holderPidLine(lock.path)).toBe(String(process.pid));
