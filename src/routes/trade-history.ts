@@ -25,7 +25,7 @@ function filterTrades(
     const want = String(q.order_id);
     out = out.filter((t) => t.orderId === want);
   }
-  // `active_orders` と同じ理由で closure の外へ出す。
+  // closure の中でも undefined の絞り込みが効くよう、外で受け直す。
   const { since, end } = q;
   if (since !== undefined) {
     out = out.filter((t) => Date.parse(t.executedAt) >= since);
@@ -42,11 +42,9 @@ export const tradeHistoryRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/v1/user/spot/trade_history", async (request) => {
     const parsed = TradeHistoryQuerySchema.safeParse(request.query);
     if (!parsed.success) {
-      // 絞り込みパラメータは実 API が専用コードを返すので、名前で引き当てる。
       const code = queryParamErrorCode(parsed.error.issues.map((i) => i.path[0]));
       return err(code ?? ErrorCode.INVALID_PARAMETER);
     }
-    // `pair` は任意。渡されていて公式一覧に無ければ `40017`（`active_orders` と同じ）。
     if (parsed.data.pair !== undefined && !isKnownPair(parsed.data.pair)) {
       return err(ErrorCode.INVALID_ASSET);
     }
