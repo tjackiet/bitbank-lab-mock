@@ -530,6 +530,25 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
     }
   });
 
+  // 価格の桁を検査するのは指値だけである。成行の `price` は発注に使わないので、桁が合わなくても通す
+  // （`docs/fidelity.md` の「数量・価格の精度」節）。
+  it("成行に添えた price は、桁が合わなくても無視して約定させる", async () => {
+    const { fastify } = await build(buildState({ balances: { jpy: 10_000_000 } }), {
+      btc_jpy: [candle(Date.now() - 60_000, 4_990_000, 5_010_000, 4_980_000, 5_000_000)],
+    });
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: { pair: "btc_jpy", amount: "0.001", side: "buy", type: "market", price: "1.5" },
+    });
+    expect(res.json()).toMatchObject({
+      success: 1,
+      data: { status: "FULLY_FILLED", average_price: "5000000" },
+    });
+    // 同じ値でも、指値なら桁が合わないので 40020 になる。
+    expect(await post({ ...base, price: "1.5" })).toBe(40020);
+  });
+
   // `pair` がスキーマで落ちる経路は「あって文字列でない」だけである（欠落は上流の
   // `missingCreateOrderCode()` が `30009` で先に拾う）。だから `40017` に寄せられる。
   it("pair が文字列でなければ 40017", async () => {
