@@ -113,8 +113,7 @@ async function readHolderPid(lockPath: string): Promise<number | null> {
  *
  * 自分と同じ pid のロックを「前回のプロセスが残したもの」と「いま自分が持っているもの」に
  * 分けるために要る。pid とホスト名はどちらも同じなので、取得ごとに作る識別子で区別する。
- * 識別子は**ファイルへ書く前に**ここへ入れる。書いた後だと、同じプロセスの中で並んだ
- * もう 1 つの取得が、書き終えた直後のロックを残りものとして奪える。
+ * 識別子は**ファイルへ書く前に**ここへ入れる（書いたのに登録が無い瞬間を作らない）。
  */
 const tokensHeldByThisProcess = new Set<string>();
 
@@ -207,7 +206,20 @@ export class StateLockedError extends Error {
  * 用途でも使われる（テストが同じパスに対して何度も呼ぶ）。ロックの寿命はサーバの
  * 寿命と同じなので、シグナル処理と同じ場所に置く。
  */
-export async function acquireStateLock(statePath: string): Promise<StateLock> {
+export function acquireStateLock(statePath: string): Promise<StateLock> {
+  // 同じプロセスの中の取得は 1 つずつ進める。並べて進めると、2 つの取得が同じ残ったロックを
+  // 見つけたときに、片方が作り直したロックを、もう片方が先の判断のまま消して自分も取得できる。
+  // パスごとには分けない（同じファイルを指す別のパスも同じ列に並べるため）。
+  const run = acquiring.then(() => acquireInTurn(statePath));
+  acquiring = run.catch(() => undefined);
+  return run;
+}
+
+/** 進行中の取得の末尾。失敗しても次が進むよう、reject は握っておく。 */
+let acquiring: Promise<unknown> = Promise.resolve();
+
+/** 取得の本体。`acquireStateLock()` が 1 つずつ呼ぶ。 */
+async function acquireInTurn(statePath: string): Promise<StateLock> {
   const lockPath = stateLockPath(statePath);
   // 識別子はファイルへ書く前に登録する（`tokensHeldByThisProcess` の注記）。
   const token = randomUUID();

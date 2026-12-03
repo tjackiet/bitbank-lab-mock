@@ -28,6 +28,13 @@ const fsFail = vi.hoisted(() => ({
    * ——他のプロセスが先に同じ stale ロックを消した状況で、`unlink` は素で `ENOENT` になる。
    */
   unlinkGone: false,
+  /**
+   * 2 回目の `unlink()` を、この Promise が解決するまで待たせる。「残ったロックだ」と
+   * 判断してから消すまでの間に、別の取得が先に進む順序を作るのに使う。
+   */
+  holdSecondUnlink: null as Promise<void> | null,
+  /** `unlink()` の呼び出し回数。 */
+  unlinkCalls: 0,
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -68,6 +75,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return actual.readFile(...args);
     },
     unlink: async (...args: Parameters<typeof actual.unlink>) => {
+      fsFail.unlinkCalls += 1;
+      if (fsFail.holdSecondUnlink && fsFail.unlinkCalls === 2) await fsFail.holdSecondUnlink;
       if (fsFail.unlink) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
       if (fsFail.unlinkGone) {
         // 先に本当に消す。消えていないのに ENOENT を返すと、次の周回が同じ EEXIST に
@@ -126,6 +135,8 @@ describe("acquireStateLock", () => {
     fsFail.readPid = null;
     fsFail.readPidCalls = 0;
     fsFail.unlinkGone = false;
+    fsFail.holdSecondUnlink = null;
+    fsFail.unlinkCalls = 0;
     vi.restoreAllMocks();
     for (const lock of held.splice(0)) await lock.release();
     await rm(dir, { recursive: true, force: true });
@@ -178,6 +189,33 @@ describe("acquireStateLock", () => {
     expect(e).toBeInstanceOf(StateLockedError);
     expect((e as StateLockedError).holderPid).toBe(process.pid);
     expect(await readFile(lock.path, "utf8")).toBe(content);
+  });
+
+  /**
+   * 残ったロックを 2 つの取得が同時に見つけた場合。どちらも「残ったロックだ」と判断した後で、
+   * 片方が消して作り直し、取得を終える。もう片方が**その後で**、先の判断のまま消しに行くと、
+   * 相手が作ったばかりのロックを消して自分も取得できてしまう。2 回目の `unlink()` を待たせて、
+   * この順序を確実に作る。
+   */
+  it("残ったロックを同じプロセスの 2 つの取得が同時に見つけても、取れるのは 1 つだけ", async () => {
+    await writeFile(stateLockPath(statePath), `${await deadPid()}\n`, "utf8");
+    let letSecondUnlinkGo: () => void = () => {};
+    // 数え直す。前のテストの後片付け（`release()`）も `unlink()` を呼んでいる。
+    fsFail.unlinkCalls = 0;
+    fsFail.holdSecondUnlink = new Promise<void>((resolve) => {
+      letSecondUnlinkGo = resolve;
+    });
+
+    const both = [acquireStateLock(statePath), acquireStateLock(statePath)];
+    held.push(await Promise.any(both));
+    letSecondUnlinkGo();
+
+    const results = await Promise.allSettled(both);
+    fsFail.holdSecondUnlink = null;
+    const won = results.filter((r) => r.status === "fulfilled");
+    for (const r of won.slice(1)) held.push(r.value);
+    expect(won).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")?.reason).toBeInstanceOf(StateLockedError);
   });
 
   it("同じプロセスの中で取得が並んでも、取れるのは 1 つだけ", async () => {

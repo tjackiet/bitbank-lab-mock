@@ -549,6 +549,28 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
     expect(await post({ ...base, price: "1.5" })).toBe(40020);
   });
 
+  // 0 以下の `price` も、成行では発注に使わないので通す。数値として読めない値だけは、
+  // 種別に関係なく本文の検証で 40020 になる。
+  it("成行に添えた price は、0 以下でも無視して約定させる。数値でなければ 40020", async () => {
+    for (const price of ["0", "-1"]) {
+      const { fastify } = await build(buildState({ balances: { jpy: 10_000_000 } }), {
+        btc_jpy: [candle(Date.now() - 60_000, 4_990_000, 5_010_000, 4_980_000, 5_000_000)],
+      });
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/v1/user/spot/order",
+        payload: { pair: "btc_jpy", amount: "0.001", side: "buy", type: "market", price },
+      });
+      expect(res.json()).toMatchObject({
+        success: 1,
+        data: { status: "FULLY_FILLED", average_price: "5000000" },
+      });
+      // 同じ値でも、指値なら 40020 になる。
+      expect(await post({ ...base, price })).toBe(40020);
+    }
+    expect(await post({ ...base, type: "market", price: "abc" })).toBe(40020);
+  });
+
   // 価格の上限も同じで、検査するのは指値だけである。成行は約定に使う終値のほうを検査する。
   it("成行に添えた price は、上限を超えていても無視して約定させる", async () => {
     const { fastify } = await build(buildState({ balances: { jpy: 10_000_000 } }), {
