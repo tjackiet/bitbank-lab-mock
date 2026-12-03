@@ -395,5 +395,7 @@ export async function sweepOrphanTempFiles(
 function warnQuietly(logger: Logger | undefined, message: string): void {
   try {
     (logger ?? noopLogger).warn(message);
-  } catch {}
+  } catch {
+    /* ログに出せなくても続ける */
+  }
 }

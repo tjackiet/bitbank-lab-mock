@@ -296,12 +296,12 @@ function genuineDigitsOf(asset: string): number {
     : DEFAULT_ASSET_GENUINE_DIGITS;
 }
 
-/** 実 API に合わせて 0 方向へ切り捨てる。倍精度の塵で格子点の手前に落ちた値だけは格子点へ戻す。 */
+/** 実 API に合わせて 0 方向へ切り捨てる。倍精度の誤差で格子点の手前に落ちた値だけは格子点へ戻す。 */
 function toMinimumUnits(n: number, digits: number, genuineDigits: number): bigint {
   const truncated = truncateDecimal(n.toString(), digits);
   const tolerance = Math.max(0.5 * 10 ** -genuineDigits, Math.abs(n) * DUST_RELATIVE);
   const scale = 10 ** digits;
-  // 幅が表示桁の半単位に届く大きさでは、塵と本当の端数を区別できない。
+  // 幅が表示桁の半単位に届く大きさでは、誤差と本当の端数を区別できない。
   if (tolerance >= 0.5 / scale) return truncated;
   const next = truncated + (n < 0 ? -1n : 1n);
   return Math.abs(Number(next) / scale - n) <= tolerance ? next : truncated;

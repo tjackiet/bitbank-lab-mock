@@ -318,7 +318,9 @@ export class SessionStore {
     };
     try {
       this.logger.warn(`persist failed: ${JSON.stringify(r.error)}`);
-    } catch {}
+    } catch {
+      // 失敗は既に `_persistHealth` へ記録済みなので、ログに出せなくても見る手段は残る。
+    }
   }
 }
 

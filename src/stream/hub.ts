@@ -4,7 +4,7 @@ import type { AssetKeyStyle } from "../routes/format.ts";
 import type { SessionStore, StateChange } from "../store/session.ts";
 import { type PrivateStreamMessage, stateChangeMessages } from "./events.ts";
 
-/** 障害注入（重複・順序入替・欠落）の差し込み口。1 回の差し替えの中しか見ない。 */
+/** 障害注入（重複・順序入替・欠落）を差し込む箇所。1 回の差し替えの中しか見ない。 */
 export type DeliveryPolicy = (messages: PrivateStreamMessage[]) => PrivateStreamMessage[];
 
 export const passThrough: DeliveryPolicy = (messages) => messages;
@@ -238,7 +238,9 @@ export class PrivateStreamHub {
       try {
         const message = e instanceof Error ? e.message : String(e);
         this.logger.warn(`private stream: send failed, closing: ${JSON.stringify(message)}`);
-      } catch {}
+      } catch {
+        // ログに出せなくても、残りの購読者への配信は続ける。
+      }
     }
   }
 
@@ -248,7 +250,9 @@ export class PrivateStreamHub {
     for (const client of clients) {
       try {
         client.close(code, reason);
-      } catch {}
+      } catch {
+        // 閉じ損ねても外してあるので、以後は送らない。
+      }
     }
     return clients.length;
   }
