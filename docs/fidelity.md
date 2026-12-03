@@ -870,12 +870,12 @@ control が有効なとき、`BITBANK_MOCK_FILL_MODE` の既定は `manual` で�
 `POST /_control/clock` は時計を指定した時刻に置く。前へ戻すこともできる。注文、約定、残高は変わらず、状態の `updatedAt` は実時刻で書く。
 
 - 本文を省略: 現在時刻にする
-- `{ "lastTickAt": … }`: ISO 形式の文字列かエポックミリ秒で指定した時刻にする
+- `{ "lastTickAt": … }`: タイムゾーン付きの ISO 形式の文字列かエポックミリ秒で指定した時刻にする
 - `{ "advanceMs": … }`: いまの `lastTickAt` から、指定したミリ秒だけ進める。正の整数で、1 回で 24 時間まで
 
 `POST /_control/clock` のエラーは次の 2 つで、どちらも状態を変えない。
 
-- 400 `INVALID_CLOCK`: 値が範囲外（「control の fill / tick 検証」節）、本文がオブジェクトでない（配列、`null`、数値、文字列）、`advanceMs` が正の整数でない、`lastTickAt` と `advanceMs` を両方指定した
+- 400 `INVALID_CLOCK`: 値が範囲外（「control の fill / tick 検証」節）、`lastTickAt` の文字列がタイムゾーン付きの ISO 形式でない、本文がオブジェクトでない（配列、`null`、数値、文字列）、`advanceMs` が正の整数でない、`lastTickAt` と `advanceMs` を両方指定した
 - 400 `CLOCK_TOO_FAR_AHEAD`: `現在時刻 + 24 時間` を超える。`advanceMs` は、時計が過去にあっても `lastTickAt + 24 時間` を超えては進められない（応答の `maxLastTickAt` は `min(現在時刻, lastTickAt) + 24 時間`）
 
 `POST /_control/reset` でも時計は現在時刻に戻るが、注文、約定、残高がすべて消える。
@@ -964,7 +964,8 @@ market モード（`BITBANK_MOCK_FILL_MODE=market`）で `lastTickAt` が実時�
 
 `POST /_control/clock`
 
-- `lastTickAt` は ISO 形式の文字列かエポックミリ秒で指定する。`timestamp` と同じ範囲を外れると 400 `INVALID_CLOCK`、`現在時刻 + 24 時間` を超えると 400 `CLOCK_TOO_FAR_AHEAD`
+- `lastTickAt` は ISO 形式の日時（`2026-01-01T00:00:00.000Z` や `2026-01-01T09:00:00+09:00`）かエポックミリ秒で指定する。文字列は、末尾に `Z` か `±hh:mm` のタイムゾーンが無ければ 400 `INVALID_CLOCK`。タイムゾーンの無い日時はサーバのタイムゾーンで読み方が変わるためで、日付だけの文字列（`2026-01-01`）や ISO 形式でない文字列も同じく 400 `INVALID_CLOCK`
+- `lastTickAt` が `timestamp` と同じ範囲を外れると 400 `INVALID_CLOCK`、`現在時刻 + 24 時間` を超えると 400 `CLOCK_TOO_FAR_AHEAD`
 - `advanceMs` が正の整数でないとき、`lastTickAt` と `advanceMs` を両方指定したときは 400 `INVALID_CLOCK`
 
 仮想時計では、tick と clock の基準がいまの仮想時刻に変わる。下限のエラー（400 `CANDLE_BEFORE_CLOCK` / `CLOCK_BEFORE_RECORDS`）と、本文を省略したときのエラー（400 `CLOCK_TARGET_REQUIRED`）が加わる（「仮想時計」節）。

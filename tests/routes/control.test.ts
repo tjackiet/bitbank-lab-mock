@@ -988,6 +988,9 @@ describe("/_control routes", () => {
   it.each([
     ["2026-01-01T00:00:00.000Z" as unknown, Date.parse("2026-01-01T00:00:00.000Z")],
     [Date.parse("2026-01-01T00:00:00.000Z") as unknown, Date.parse("2026-01-01T00:00:00.000Z")],
+    ["2026-01-01T09:00:00+09:00" as unknown, Date.parse("2026-01-01T00:00:00.000Z")],
+    ["2026-01-01T00:00Z" as unknown, Date.parse("2026-01-01T00:00:00.000Z")],
+    ["+002026-01-01T00:00:00.000Z" as unknown, Date.parse("2026-01-01T00:00:00.000Z")],
   ])("accepts an ISO string or epoch ms for lastTickAt: %s", async (lastTickAt, expected) => {
     const { fastify, store } = await setup(buildState());
     const res = await fastify.inject({
@@ -1015,6 +1018,30 @@ describe("/_control routes", () => {
 
   it.each([["not a date"], [Number.NaN], [1e20], [{ ms: 1 }], [null]])(
     "rejects a malformed lastTickAt without touching state: %s",
+    async (lastTickAt) => {
+      const { fastify, store } = await setup(buildState());
+      const before = JSON.stringify(store.state());
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/clock",
+        payload: { lastTickAt },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({ error: "INVALID_CLOCK" });
+      expect(JSON.stringify(store.state())).toBe(before);
+    },
+  );
+
+  // Date.parse はタイムゾーンの無い日時をサーバのローカル時刻で読むので、同じ指定でも行き先が変わる。
+  it.each([
+    ["2026-01-01T00:00:00"],
+    ["2026-01-01T00:00:00.000"],
+    ["2026-01-01"],
+    ["Jan 1 2026"],
+    ["2026-01-01 00:00:00Z"],
+    ["2026-01-01T00:00:00+0900"],
+  ])(
+    "タイムゾーンの無い日時と ISO 形式でない文字列は 400 INVALID_CLOCK: %s",
     async (lastTickAt) => {
       const { fastify, store } = await setup(buildState());
       const before = JSON.stringify(store.state());
