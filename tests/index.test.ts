@@ -12,6 +12,7 @@ import {
   freePort,
   requestJson,
   spawnServer,
+  waitForClose,
   waitForExit,
   waitUntilListening,
 } from "./server-process.ts";
@@ -56,7 +57,7 @@ describe("src/index.ts: 状態ファイルの排他", () => {
 
     // ロックは走っているサーバ自身のもの。--import で起こしているので pid が一致する。
     expect(existsSync(lockPath)).toBe(true);
-    expect((await readFile(lockPath, "utf8")).trim()).toBe(String(child.pid));
+    expect((await readFile(lockPath, "utf8")).split("\n")[0]).toBe(String(child.pid));
 
     // 2 本目に当たるものは取れない。
     await expect(acquireStateLock(statePath)).rejects.toThrow(StateLockedError);
@@ -117,6 +118,8 @@ describe("src/index.ts: 起動引数", () => {
     ]);
 
     expect(outcome).toBe("exited");
+    // stderr を最後まで読み切ってから中身を見る（`waitForClose()` の注記）。
+    await waitForClose(child);
     expect(child.exitCode).toBe(1);
     expect(stderr()).toContain("unknown command: --port");
     // サブコマンドの判定は排他より前なので、ロックも状態ファイルも作られない。
@@ -170,6 +173,8 @@ describe("src/index.ts: 起動引数", () => {
       ]);
 
       expect(outcome).toBe("exited");
+      // stderr を最後まで読み切ってから中身を見る（`waitForClose()` の注記）。
+      await waitForClose(child);
       expect(child.exitCode).toBe(1);
       expect(stderr()).toContain("ポートは 1 から 65535 の整数で指定してください");
       expect(stderr()).toContain(message);
@@ -204,9 +209,10 @@ describe("src/index.ts: 起動引数", () => {
       ]);
 
       expect(outcome).toBe("exited");
+      // stderr を最後まで読み切ってから中身を見る（`waitForClose()` の注記）。
+      await waitForClose(child);
       expect(child.exitCode).toBe(1);
-      // `exit` の時点では、stderr の読み取りが終わっていないことがある。届くまで待つ。
-      await expect.poll(() => stderr()).toContain(`unknown argument: ${message}`);
+      expect(stderr()).toContain(`unknown argument: ${message}`);
       expect(existsSync(stateLockPath(statePath))).toBe(false);
       expect(existsSync(statePath)).toBe(false);
     },
@@ -265,6 +271,8 @@ describe("src/index.ts: 仮想時計", () => {
       ]);
 
       expect(outcome).toBe("exited");
+      // stderr を最後まで読み切ってから中身を見る（`waitForClose()` の注記）。
+      await waitForClose(child);
       expect(child.exitCode).toBe(1);
       expect(stderr()).toContain("BITBANK_MOCK_CLOCK=virtual は");
       // 当たった理由を全部並べる（control 無効の既定は market なので 2 つ出る）。
@@ -378,6 +386,8 @@ describe("src/index.ts: 認証ヘッダの検証", () => {
       ]);
 
       expect(outcome).toBe("exited");
+      // stderr を最後まで読み切ってから中身を見る（`waitForClose()` の注記）。
+      await waitForClose(child);
       expect(child.exitCode).toBe(1);
       expect(stderr()).toContain("BITBANK_MOCK_API_KEY と BITBANK_MOCK_API_SECRET は");
       // 値そのものは出さない。

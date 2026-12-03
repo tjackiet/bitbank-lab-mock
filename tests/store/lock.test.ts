@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -102,6 +102,11 @@ async function deadPid(): Promise<number> {
   return pid;
 }
 
+/** ロックファイルの 1 行目（保持プロセスの pid）。 */
+async function holderPidLine(lockPath: string): Promise<string | undefined> {
+  return (await readFile(lockPath, "utf8")).split("\n")[0];
+}
+
 describe("acquireStateLock", () => {
   let dir: string;
   let statePath: string;
@@ -126,13 +131,13 @@ describe("acquireStateLock", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("ロックファイルを作り、自分の pid を書く", async () => {
+  it("ロックファイルを作り、自分の pid とホスト名を書く", async () => {
     const lock = await acquireStateLock(statePath);
     held.push(lock);
 
     expect(lock.path).toBe(stateLockPath(statePath));
     expect(lock.path).toBe(`${statePath}.lock`);
-    expect((await readFile(lock.path, "utf8")).trim()).toBe(String(process.pid));
+    expect(await readFile(lock.path, "utf8")).toBe(`${process.pid}\n${hostname()}\n`);
   });
 
   it("状態ファイルの階層がまだ無くても取れる", async () => {
@@ -149,9 +154,66 @@ describe("acquireStateLock", () => {
     const lock = await acquireStateLock(statePath);
     held.push(lock);
 
-    // 同じプロセスからの 2 回目。自分の pid は当然生きているので弾かれる。
+    // 同じプロセスからの 2 回目。ファイルの中身は「前回のプロセスが残した、自分と同じ pid の
+    // ロック」と同じだが、このプロセスが持っていると分かっているので奪わない。
     await expect(acquireStateLock(statePath)).rejects.toThrow(StateLockedError);
     await expect(acquireStateLock(statePath)).rejects.toThrow(String(process.pid));
+    expect(existsSync(lock.path)).toBe(true);
+  });
+
+  it("同じプロセスの中で取得が並んでも、取れるのは 1 つだけ", async () => {
+    // 片方が pid を書き終えた直後に、もう片方がそれを「残ったロック」と見て奪う順序を防ぐ。
+    const results = await Promise.allSettled([
+      acquireStateLock(statePath),
+      acquireStateLock(statePath),
+    ]);
+    const won = results.filter((r) => r.status === "fulfilled");
+    for (const r of won) held.push(r.value);
+    expect(won).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")?.reason).toBeInstanceOf(StateLockedError);
+  });
+
+  /**
+   * コンテナの中ではサーバの pid が毎回同じになる。`SIGKILL` で残ったロックの pid は
+   * 再起動後の自分の pid と一致し、生死を見ると必ず「生きている」と出る。
+   */
+  it("前回のプロセスが残した、自分と同じ pid・同じホスト名のロックは奪う", async () => {
+    await writeFile(stateLockPath(statePath), `${process.pid}\n${hostname()}\n`, "utf8");
+
+    const lock = await acquireStateLock(statePath);
+    held.push(lock);
+    expect(await holderPidLine(lock.path)).toBe(String(process.pid));
+  });
+
+  it("自分と同じ pid でも、ホスト名が違うロックは奪わない", async () => {
+    // ボリュームを共有する別のコンテナが、同じ pid（多くは 1）で動いている場合。
+    const content = `${process.pid}\n${hostname()}-other\n`;
+    await writeFile(stateLockPath(statePath), content, "utf8");
+
+    const e = await acquireStateLock(statePath).catch((err: unknown) => err);
+    expect(e).toBeInstanceOf(StateLockedError);
+    expect((e as StateLockedError).holderPid).toBe(process.pid);
+    expect(await readFile(stateLockPath(statePath), "utf8")).toBe(content);
+  });
+
+  it("自分と同じ pid でも、ホスト名の無いロックは奪わない", async () => {
+    // どのホストのものか分からないので、生死の判定（自分は生きている）に従う。
+    await writeFile(stateLockPath(statePath), `${process.pid}\n`, "utf8");
+
+    await expect(acquireStateLock(statePath)).rejects.toThrow(StateLockedError);
+    expect(await readFile(stateLockPath(statePath), "utf8")).toBe(`${process.pid}\n`);
+  });
+
+  it("取得に失敗した後は、同じプロセスからもう一度試せる", async () => {
+    // 失敗した取得が「このプロセスが持っている」という記録を残すと、原因を除いた後の
+    // 再試行まで弾いてしまう。
+    await writeFile(stateLockPath(statePath), "", "utf8");
+    await expect(acquireStateLock(statePath)).rejects.toThrow(StateLockedError);
+
+    await unlink(stateLockPath(statePath));
+    const lock = await acquireStateLock(statePath);
+    held.push(lock);
+    expect(existsSync(lock.path)).toBe(true);
   });
 
   it("解放したら取り直せる", async () => {
@@ -161,7 +223,7 @@ describe("acquireStateLock", () => {
 
     const second = await acquireStateLock(statePath);
     held.push(second);
-    expect((await readFile(second.path, "utf8")).trim()).toBe(String(process.pid));
+    expect(await holderPidLine(second.path)).toBe(String(process.pid));
   });
 
   it("release は 2 回呼んでも落ちない", async () => {
@@ -183,7 +245,7 @@ describe("acquireStateLock", () => {
 
     await expect(first.release()).resolves.toBeUndefined();
     expect(existsSync(second.path)).toBe(true);
-    expect((await readFile(second.path, "utf8")).trim()).toBe(String(process.pid));
+    expect(await holderPidLine(second.path)).toBe(String(process.pid));
   });
 
   it("死んだ pid のロックは奪う", async () => {
@@ -193,7 +255,7 @@ describe("acquireStateLock", () => {
 
     const lock = await acquireStateLock(statePath);
     held.push(lock);
-    expect((await readFile(lock.path, "utf8")).trim()).toBe(String(process.pid));
+    expect(await holderPidLine(lock.path)).toBe(String(process.pid));
   });
 
   /**
@@ -414,7 +476,7 @@ describe("acquireStateLock", () => {
     fsFail.unlinkGone = true;
     const lock = await acquireStateLock(statePath);
     held.push(lock);
-    expect((await readFile(lock.path, "utf8")).trim()).toBe(String(process.pid));
+    expect(await holderPidLine(lock.path)).toBe(String(process.pid));
   });
 
   it("保持中にロックファイルが消えていたら、release は成功として返る", async () => {
