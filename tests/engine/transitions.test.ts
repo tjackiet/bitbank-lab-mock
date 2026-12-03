@@ -316,6 +316,67 @@ describe("fillOrder", () => {
     expect(state.trades).toHaveLength(0);
   });
 
+  /**
+   * 注文の約定済み数量へ反映できない部分約定。発注数量 `1e15` の付近では倍精度の 1 ulp が
+   * `0.125` なので、それより小さい数量を `executedAmount` に足しても値が変わらないか、
+   * 隣の値へ飛ぶ。受け付けると、残量が減らないまま残高だけが動く。
+   */
+  describe("約定済み数量へ反映できない部分約定", () => {
+    /** `999999999999999.875`。`1e15` の 1 つ手前の倍精度の値（リテラルで書くと lint が桁落ちとみなす）。 */
+    const ALMOST_ALL = MAX_QUANTITY - 0.125;
+
+    /** 残高 `1e15` の btc を全部売る指値に `999999999999999.875` を約定させた状態。残量は `0.125`。 */
+    function nearlyFilled() {
+      const seed = buildState({ balances: { jpy: 0, btc: MAX_QUANTITY } });
+      const placed = placeOrder(
+        seed,
+        { pair: "btc_jpy", side: "sell", type: "limit", amount: MAX_QUANTITY, price: 1 },
+        NOW,
+        undefined,
+        0,
+      );
+      if (!placed.success) throw new Error(placed.error);
+      const filled = fillOrder(placed.data.state, "1", 1, ALMOST_ALL, LATER, 0);
+      if (!filled.success) throw new Error(filled.error);
+      expect(remainingOf(filled.data.order)).toBe(0.125);
+      expect(filled.data.state.balances.btc).toBe(0.125);
+      return filled.data.state;
+    }
+
+    it("約定済み数量が変わらない数量は INVALID_AMOUNT で、状態を変えない", () => {
+      const state = nearlyFilled();
+      const snapshot = structuredClone(state);
+      // 改訂前は成功して、残量 0.125 のまま btc の残高だけが 0.1249 になっていた。
+      expect(fillOrder(state, "1", 1, 0.0001, LATER, 0)).toEqual({
+        success: false,
+        error: TransitionError.INVALID_AMOUNT,
+      });
+      expect(state).toEqual(snapshot);
+    });
+
+    it("約定済み数量が発注数量へ丸まる数量は INVALID_AMOUNT で、状態を変えない", () => {
+      const state = nearlyFilled();
+      const snapshot = structuredClone(state);
+      // 999999999999999.875 + 0.07 は 1e15 へ丸まる。受け付けると、残量 0 の注文が
+      // PARTIALLY_FILLED のまま残る（不変量 3）。
+      expect(ALMOST_ALL + 0.07).toBe(MAX_QUANTITY);
+      expect(fillOrder(state, "1", 1, 0.07, LATER, 0)).toEqual({
+        success: false,
+        error: TransitionError.INVALID_AMOUNT,
+      });
+      expect(state).toEqual(snapshot);
+    });
+
+    it("残量すべての約定は通り、残高は 0 になる", () => {
+      const state = nearlyFilled();
+      const r = fillOrder(state, "1", 1, 0.125, LATER, 0);
+      if (!r.success) throw new Error(r.error);
+      expect(r.data.order.status).toBe("FULLY_FILLED");
+      expect(r.data.state.balances.btc).toBe(0);
+      expect(invariantViolations(r.data.state, 0)).toEqual([]);
+    });
+  });
+
   it("rejects fill on a terminal order", () => {
     const order = buildOrder({
       status: "FULLY_FILLED",

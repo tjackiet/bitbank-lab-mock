@@ -361,6 +361,43 @@ describe("/_control routes", () => {
     expect(store.state().trades).toHaveLength(0);
   });
 
+  // 発注数量 1e15 の付近では倍精度の 1 ulp が 0.125 なので、0.0001 を約定済み数量に足しても
+  // 値が変わらない。受け付けると、残量が減らないまま残高だけが動く（`docs/fidelity.md` の
+  // 「control の fill / tick 検証」節）。
+  it("returns 400 when the order cannot register a partial fill", async () => {
+    // 999999999999999.875。リテラルで書くと lint が桁落ちとみなすので、差で作る。
+    const executed = 1e15 - 0.125;
+    const state = buildState({
+      balances: { jpy: executed, btc: 0.125 },
+      orders: [
+        buildOrder({
+          side: "sell",
+          price: 1,
+          startAmount: 1e15,
+          executedAmount: executed,
+          executedNotional: executed,
+          status: "PARTIALLY_FILLED",
+        }),
+      ],
+      trades: [buildTrade({ side: "sell", amount: executed, price: 1, feeQuote: 0 })],
+    });
+    const { fastify, store } = await setup(state);
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/orders/1/fill",
+      payload: { amount: 0.0001 },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "INVALID_AMOUNT", remaining: 0.125 });
+    expect(store.state()).toEqual(state);
+
+    // 残量すべてなら約定し、btc の残高は 0 になる。
+    const all = await fastify.inject({ method: "POST", url: "/_control/orders/1/fill" });
+    expect(all.statusCode).toBe(200);
+    expect(store.state().balances.btc).toBe(0);
+    expect(store.state().orders[0]?.status).toBe("FULLY_FILLED");
+  });
+
   it("returns 400 when a supplied fill price has extra digits", async () => {
     const { fastify, store } = await setup(
       buildState({

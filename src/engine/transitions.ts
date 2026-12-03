@@ -190,6 +190,8 @@ export function placeOrder(
  * `INVALID_PRICE` で断るので、発注時にロックした分を超えて使わない（不変量 6）。
  *
  * 終端・不在の注文、非正や残量超過の量、不正なペアは状態を変えずに失敗を返す。
+ * 注文の約定済み数量へ反映できない部分約定（数量が大きすぎる注文への、ごく小さい約定）も
+ * `INVALID_AMOUNT` で断る。
  */
 export function fillOrder(
   state: PaperState,
@@ -210,6 +212,18 @@ export function fillOrder(
   }
   const fully = remaining - amount <= AMOUNT_EPS;
   const fillAmount = fully ? remaining : amount;
+  const executedAmount = fully ? current.startAmount : current.executedAmount + fillAmount;
+  // 部分約定は、注文の約定済み数量が増え、かつ発注数量に届かないものだけを受け付ける。
+  // 倍精度の和は、足す数量が約定済み数量の 1 ulp より小さいと変わらないか、隣の値へ飛ぶ
+  // （発注数量 `1e15` の 1 ulp は `0.125`）。変わらなければ、残量が減らないまま残高だけが
+  // 動き、後の全約定で残高が負になる。発注数量へ飛べば、残量 0 の注文が `PARTIALLY_FILLED`
+  // のまま残る（不変量 3）。どちらも数量の不正として扱い、状態を変えない。
+  if (
+    !fully &&
+    !(executedAmount > current.executedAmount && executedAmount < current.startAmount)
+  ) {
+    return fail(TransitionError.INVALID_AMOUNT);
+  }
   if (!Number.isFinite(price) || price <= 0 || price > MAX_QUANTITY) {
     return fail(TransitionError.INVALID_PRICE);
   }
@@ -235,7 +249,6 @@ export function fillOrder(
     balances[quote] = amountOf(balances, quote) + (notional - feeQuote);
   }
 
-  const executedAmount = fully ? current.startAmount : current.executedAmount + fillAmount;
   const executedNotional = current.executedNotional + notional;
   const order: OrderRecord = {
     ...current,
