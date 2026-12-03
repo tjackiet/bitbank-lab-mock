@@ -41,6 +41,19 @@ describe("POST /v1/user/spot/order", () => {
     expect(body.data.code).toBe(60001);
   });
 
+  it("注文 id を配り切った状態では 70001 を返し、注文を作らない", async () => {
+    const { fastify, store } = await build(
+      buildState({ balances: { jpy: 10_000_000 }, nextOrderSeq: Number.MAX_SAFE_INTEGER + 1 }),
+    );
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: { pair: "btc_jpy", amount: "0.001", price: "5000000", side: "buy", type: "limit" },
+    });
+    expect(res.json()).toEqual({ success: 0, data: { code: 70001 } });
+    expect(store.state().orders).toHaveLength(0);
+  });
+
   // `constructor_jpy` は公式一覧に無いので、残高を見る前にペアの検査で 40017 になる。
   //
   // かつてここは 60001（残高不足）を期待していた。`constructor` を base に持つペアでは

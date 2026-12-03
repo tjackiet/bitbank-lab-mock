@@ -2,9 +2,9 @@ import type { FastifyPluginAsync } from "fastify";
 import { isKnownPair, isOrderSuspendedPair } from "../engine/pairs.ts";
 import { fitsDigits, precisionOf } from "../engine/precision.ts";
 import { activeOrders, pairAssets } from "../engine/state.ts";
-import { placeOrder, TransitionError } from "../engine/transitions.ts";
+import { placeOrder, TransitionError, type TransitionErrorCode } from "../engine/transitions.ts";
 import { CreateOrderRequestSchema } from "../schemas/requests.ts";
-import { ErrorCode, type ErrorCodeValue, err, ok } from "./envelope.ts";
+import { type Envelope, ErrorCode, type ErrorCodeValue, err, ok } from "./envelope.ts";
 import { formatOrder } from "./format.ts";
 import { asRecord, createOrderParamErrorCode, isMissing } from "./params.ts";
 
@@ -25,7 +25,8 @@ function missingCreateOrderCode(body: unknown): ErrorCodeValue | null {
 }
 
 /** LIMIT_PRICE_REQUIRED は 0 や負値のような使えない price で起きるので、欠落の 30012 ではなく 40020。 */
-function mapPlaceError(error: string) {
+function mapPlaceError(error: TransitionErrorCode): Envelope<never> {
+  // default を置かない。TransitionError を増やしたときに、対応の書き忘れを typecheck で見つけるため。
   switch (error) {
     case TransitionError.INSUFFICIENT_FUNDS:
       return err(ErrorCode.INSUFFICIENT_FUNDS);
@@ -37,8 +38,10 @@ function mapPlaceError(error: string) {
     case TransitionError.INVALID_PAIR:
       return err(ErrorCode.INVALID_ASSET);
     case TransitionError.MARKET_PRICE_REQUIRED:
-      return err(ErrorCode.INTERNAL);
-    default:
+    case TransitionError.ORDER_SEQ_EXHAUSTED:
+    case TransitionError.TRADE_SEQ_EXHAUSTED:
+    case TransitionError.ORDER_NOT_FOUND:
+    case TransitionError.ORDER_NOT_ACTIVE:
       return err(ErrorCode.INTERNAL);
   }
 }
