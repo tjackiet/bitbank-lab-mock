@@ -313,7 +313,7 @@ API ドキュメントのペア一覧（62 ペア）に無いペアには、照�
 - **実 API との差異**: 内部の計算は倍精度の浮動小数点で行い、丸めるのは応答の文字列だけである
 - **推測**: はい
   - 未確認: 実 API の `average_price` は、約定代金 ÷ 約定量を価格桁に四捨五入した値か
-- **利用側への影響**: 累計の約定代金を `executed_amount × average_price` で計算し直すと、上の差が誤差として入る
+- **利用側への影響**: 累計の約定代金を `executed_amount × average_price` で計算し直すと、上の差が誤差として入る。注文オブジェクトからは約定代金が決まらない。数量 3 の買いが、すべて 1,000 円で約定しても（約定代金 3,000 円）、数量 2 が 1,000 円、数量 1 が 1,001 円で約定しても（3,001 円）、注文オブジェクトはどちらも `executed_amount` が `"3.0000"`、`average_price` が `"1000"` で、同じになる。この積は、約定が進んでも減ることがある。1,000 円と 1,001 円で 0.5 ずつ約定した後は `1.0000 × 1001 = 1001` で、続けて 0.0001 が 1,000 円で約定すると `1.0001 × 1000 = 1000.1` になる（約定代金は 1000.5 円から 1000.6 円に増えている）。正確な約定代金は、約定の記録（`trade_history` か private stream の `spot_trade`）の `price × amount` を合計して求める。`price` と `amount` は固定桁の文字列なので、整数に直せば誤差なく合計できる
 
 ### 取消済み・約定済みの取消
 
@@ -589,6 +589,19 @@ private stream の `spot_order_new` / `spot_order` / `spot_trade` も同じで�
   - 未確認: 実 API で `CANCELED_PARTIALLY_FILLED` の注文を照会すると、`executed_amount` は取消前の約定量のまま返るか
   - 未確認: 部分約定の後に取り消した注文の約定は、実 API の `trade_history` から引けるか
 - **利用側への影響**: 累計の約定量は、取消の後も減らない
+
+### 取消済み・拒否済みの注文の `remaining_amount`
+
+取り消した注文と `REJECTED` の注文の `remaining_amount` は 0 にならない。`remaining_amount` は状態に関係なく `start_amount − executed_amount` で、`CANCELED_UNFILLED` と `REJECTED` では発注数量、`CANCELED_PARTIALLY_FILLED` では約定しなかった数量になる。`remaining_amount` が 0 になるのは `FULLY_FILLED` だけである。
+
+`cancel_order` / `cancel_orders` の応答、`GET order`、`orders_info` で同じ値を返す。private stream の `spot_order` も同じ値である（「private stream の注文ペイロード」節）。ロック額（「ロック額」節）は未約定の注文（`UNFILLED` / `PARTIALLY_FILLED`）だけから計算するので、取り消した注文と `REJECTED` の注文は、`remaining_amount` が 0 でなくても残高をロックしない。
+
+- **根拠**: API ドキュメントの注文の応答表は、`remaining_amount` を英語版で "qty not executed"、日本語版で「未約定の数量」と定義している（Fetch order information は `rest-api.md:300` / `rest-api_JP.md:308`、Create new order は `rest-api.md:392` / `rest-api_JP.md:400`、Cancel order は `rest-api.md:476` / `rest-api_JP.md:484`、private stream は `private-stream.md:126` / `private-stream_JP.md:127`。コミット `0badd680`）。取り消した注文を返す Cancel order の表も同じ定義で、取消の後に 0 になるとは書いていない。注記にも記述は無い。モックはこの定義を字義どおりに読んでいる
+- **実 API との差異**: 取り消した注文と `REJECTED` の注文に、実 API が何を返すかは測っていない。測るには実際の注文が要るためである。応答例はどれも `"remaining_amount": "string"` のひな形で、値の手がかりにならない。型は英語版の表が `string | null`、日本語版の private stream の表が `string` で食い違っている（「private stream の注文ペイロード」節）
+- **推測**: はい
+  - 未確認: 実 API は、取り消した注文の `remaining_amount` を 0 で返すか、約定しなかった数量で返すか
+  - 未確認: 実 API は、`REJECTED` の注文の `remaining_amount` を 0 で返すか、発注数量で返すか
+- **利用側への影響**: 注文が終わったかどうかと、注文のために押さえていた額を解くかどうかは、`status` で判定する。`remaining_amount` だけで判定すると、取り消した注文を、まだ約定し得る注文として扱ってしまう。`executed_amount` と `remaining_amount` が同じで `status` だけが違う通知（`PARTIALLY_FILLED` と `CANCELED_PARTIALLY_FILLED`）が届くことがあるので、通知の新旧も `status` を先に見て決める
 
 ### 成行注文の価格上限
 

@@ -64,6 +64,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 - `FULLY_FILLED`、`CANCELED_UNFILLED`、`CANCELED_PARTIALLY_FILLED`、`REJECTED` になった注文は、その後変化しません。
 - 注文訂正のエンドポイントはありません。価格や数量を変えるには、取消と新規発注を組み合わせます。
 - `CANCELED_PARTIALLY_FILLED` の注文には、`executed_amount` と約定の記録が残ります。
+- 取り消した注文と `REJECTED` の注文の `remaining_amount` は 0 になりません。約定しなかった数量（`start_amount − executed_amount`）を返します。注文が終わったかどうかは `status` で判定します。
 - `order_id` は 1 から始まる連番です。`trade_id` も別の連番です。どちらも reset で 1 に戻ります。
 - 同時に出せる未約定の注文は、口座全体で 30 件までです。31 件目の発注には `60011` を返します。
 
