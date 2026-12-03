@@ -153,6 +153,25 @@ describe("stateChangeMessages: 注文", () => {
     expect(o.status).toBe("FULLY_FILLED");
     expect(o.executed_at).toBe(Date.parse(T2));
   });
+
+  // 解釈できない時刻が先に並んでいても、後から来た解釈できる時刻で置き換える。
+  it("executed_at は、解釈できない約定時刻が先にあっても解釈できる時刻になる", () => {
+    const order = buildOrder({
+      id: "1",
+      startAmount: 0.002,
+      executedAmount: 0.001,
+      executedNotional: 5_000,
+      status: "PARTIALLY_FILLED",
+    });
+    const prev = buildState({
+      balances: { jpy: 10_000_000, btc: 0.001 },
+      orders: [order],
+      trades: [buildTrade({ tradeId: "1", orderId: "1", executedAt: "not-a-date" })],
+    });
+    const { state: next } = must(fillOrder(prev, "1", 5_000_000, 0.001, T1, FEE));
+    const o = params(stateChangeMessages(prev, next, OPTS)[0]);
+    expect(o.executed_at).toBe(Date.parse(T1));
+  });
 });
 
 describe("stateChangeMessages: 何も流さない差し替え", () => {

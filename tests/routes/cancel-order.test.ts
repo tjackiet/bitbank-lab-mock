@@ -431,6 +431,29 @@ describe("取消の不正な id は id 用のコードで断る", () => {
     expect(await post("cancel_order", { pair: "btc_jpy", order_id: [2] })).toBe(40013);
   });
 
+  // 照会（`GET order` / `orders_info`）と同じ判定。10 進の数字として読めない文字列や小数を、
+  // 存在しない注文（`50009`）として扱わない。
+  it.each([["abc"], [1.5], [-2], ["2.0"]])(
+    "cancel_order: order_id が %j なら 40013",
+    async (orderId) => {
+      expect(await post("cancel_order", { pair: "btc_jpy", order_id: orderId })).toBe(40013);
+    },
+  );
+
+  it.each([[["abc"]], [[2, 1.5]], [[2, "x"]]])(
+    "cancel_orders: order_ids が %j なら 40014 で、読める id も取り消さない",
+    async (ids) => {
+      expect(await post("cancel_orders", { pair: "btc_jpy", order_ids: ids })).toBe(40014);
+    },
+  );
+
+  it("数字として読める id は、文字列でも数値でも今までどおり取り消せる", async () => {
+    expect(await post("cancel_order", { pair: "btc_jpy", order_id: "2" })).toBe("success:1");
+    expect(await post("cancel_order", { pair: "btc_jpy", order_id: 2 })).toBe("success:1");
+    expect(await post("cancel_orders", { pair: "btc_jpy", order_ids: ["2"] })).toBe("success:1");
+    expect(await post("cancel_order", { pair: "btc_jpy", order_id: 999 })).toBe(50009);
+  });
+
   it("cancel_orders: order_ids が id の配列でなければ 40014", async () => {
     expect(await post("cancel_orders", { pair: "btc_jpy", order_ids: "2" })).toBe(40014);
     expect(await post("cancel_orders", { pair: "btc_jpy", order_ids: [] })).toBe(40014);

@@ -415,6 +415,30 @@ function assetAmounts(
 /** `Number#toString` の 10 進表記を分解する（符号・整数部・小数部・指数部）。 */
 const DECIMAL_PARTS = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 
+/** 結果の大きさに比例する塵の幅（2〜4 ulp）。理由は `toMinimumUnits()`。 */
+const DUST_RELATIVE = 2 ** -51;
+
+/**
+ * 資産の金額が正確な値として持ち得る、最も細かい小数の桁。`toMinimumUnits()` の塵の幅
+ * （この桁の半単位）を決める。
+ *
+ * - jpy: **8 桁。** 価格 0 桁 × 数量 4 桁 × 手数料率 4 桁（`0.0012`）で、約定代金と手数料が
+ *   作る金額は小数 8 桁の格子に乗る（`src/engine/precision.ts` の btc_jpy の桁と
+ *   `DEFAULT_TAKER_FEE_RATE`。どちらかを変えたらここも見直す）。価格や数量が格子点ちょうどで
+ *   ない指値（桁検査が許すずれ。`1e-8` と値の `2^-50` 倍の大きい方未満）のロック額だけは、
+ *   これより細かい端数を持つ（上の限界 (2)）
+ * - 他の資産: **10 桁。** 約定が作る量は数量の 4 桁だが、`POST /_control/reset` が置く残高は
+ *   表示の 8 桁まで持ち得るので、それより 2 桁細かい端数までは本物として切り捨てる
+ */
+const ASSET_GENUINE_DIGITS: Record<string, number> = { jpy: 8 };
+const DEFAULT_ASSET_GENUINE_DIGITS = 10;
+
+function genuineDigitsOf(asset: string): number {
+  return Object.hasOwn(ASSET_GENUINE_DIGITS, asset)
+    ? ASSET_GENUINE_DIGITS[asset]
+    : DEFAULT_ASSET_GENUINE_DIGITS;
+}
+
 /**
  * 有限の number を最小単位の整数へ**切り捨てる**。倍精度の乗算を挟まず
  * 10 進表記を bigint で桁合わせするので、`Number.MAX_SAFE_INTEGER` を超える
@@ -431,7 +455,7 @@ const DECIMAL_PARTS = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
  * 「価格が整数であること」ではない——桁検査は整数からのずれを `1e-8` と値の `2^-50` 倍の
  * 大きい方未満まで許すので、大きな数量と組めばモックの上でも分かれ得る（`docs/fidelity.md` の「残高の桁」節）。**負値の扱いも未実測**で、
  * ここでは 0 方向への切り捨て（絶対値を小さくする向き）にしている。`free_amount` は
- * 負になり得るので（同じ行）、実 API がそこで -∞ 方向へ倒すなら差が出る。
+ * 負になり得るので（同じ節）、実 API がそこで -∞ 方向へ倒すなら差が出る。
  *
  * **切り捨ては倍精度の塵に弱いので、塵だけは格子点へ戻す。** 四捨五入なら塵は吸収されていたが、
  * 切り捨てでは表示桁を 1 つ下げてしまう。例: `computeLocked` の `50 × 0.575 × 1.0012` は
@@ -468,30 +492,6 @@ const DECIMAL_PARTS = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
  * (3) 結果に比例する幅が本物の端数の間隔に届く大きさ（jpy で約 2,200 万円）からは
  * 本物の端数を塵と取り違え得る。幅が表示桁の半単位に届く大きさからは寄せずに切り捨てるだけにする。
  */
-/** 結果の大きさに比例する塵の幅（2〜4 ulp）。理由は `toMinimumUnits()`。 */
-const DUST_RELATIVE = 2 ** -51;
-
-/**
- * 資産の金額が正確な値として持ち得る、最も細かい小数の桁。`toMinimumUnits()` の塵の幅
- * （この桁の半単位）を決める。
- *
- * - jpy: **8 桁。** 価格 0 桁 × 数量 4 桁 × 手数料率 4 桁（`0.0012`）で、約定代金と手数料が
- *   作る金額は小数 8 桁の格子に乗る（`src/engine/precision.ts` の btc_jpy の桁と
- *   `DEFAULT_TAKER_FEE_RATE`。どちらかを変えたらここも見直す）。価格や数量が格子点ちょうどで
- *   ない指値（桁検査が許すずれ。`1e-8` と値の `2^-50` 倍の大きい方未満）のロック額だけは、
- *   これより細かい端数を持つ（上の限界 (2)）
- * - 他の資産: **10 桁。** 約定が作る量は数量の 4 桁だが、`POST /_control/reset` が置く残高は
- *   表示の 8 桁まで持ち得るので、それより 2 桁細かい端数までは本物として切り捨てる
- */
-const ASSET_GENUINE_DIGITS: Record<string, number> = { jpy: 8 };
-const DEFAULT_ASSET_GENUINE_DIGITS = 10;
-
-function genuineDigitsOf(asset: string): number {
-  return Object.hasOwn(ASSET_GENUINE_DIGITS, asset)
-    ? ASSET_GENUINE_DIGITS[asset]
-    : DEFAULT_ASSET_GENUINE_DIGITS;
-}
-
 function toMinimumUnits(n: number, digits: number, genuineDigits: number): bigint {
   const truncated = truncateDecimal(n.toString(), digits);
   const tolerance = Math.max(0.5 * 10 ** -genuineDigits, Math.abs(n) * DUST_RELATIVE);

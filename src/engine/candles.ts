@@ -136,7 +136,8 @@ export type CandlesOptions = {
 };
 
 export function defaultFetchCandles(opts: CandlesOptions = {}): FetchCandles {
-  const baseUrl = opts.baseUrl ?? process.env.BITBANK_PUBLIC_BASE_URL ?? DEFAULT_BASE_URL;
+  // 環境変数の空文字は未設定として扱う（ほかの環境変数の読み取りと同じ規則）。
+  const baseUrl = opts.baseUrl ?? (process.env.BITBANK_PUBLIC_BASE_URL || DEFAULT_BASE_URL);
   const fetchImpl: FetchImpl = opts.fetchImpl ?? (undiciFetch as unknown as FetchImpl);
   return async (pair, fromMs, toMs) => {
     // 範囲が `Date` として読めなければ外へ出ない（`NaNNaNNaN` の日付で問い合わせない）。
@@ -171,8 +172,9 @@ export function defaultFetchCandles(opts: CandlesOptions = {}): FetchCandles {
 /**
  * 1 日（`dateStr` の UTC の日付）ぶんのロウソク足を取り、`Candle[]` に直す。
  *
- * 失敗は 4 通り——HTTP のエラー、封筒が `success: 1` でない、スキーマ不一致、要求した種類の
- * 足が取れない（`pickCandlestick`）——だが、**どれも throw せず `Result` の失敗で返す**。
+ * 失敗は、HTTP のエラー、封筒が `success: 1` でない、スキーマ不一致、要求した種類の足が
+ * 取れない（`pickCandlestick`）、通信や JSON の解釈で投げられた例外のどれかである。
+ * **どれも throw せず `Result` の失敗で返す**。
  * 呼び出し側（`SessionStore.tick()`）はそれを warn に落として、その回の約定を進めない。
  */
 async function fetchOneDay(

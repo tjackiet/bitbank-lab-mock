@@ -154,6 +154,21 @@ describe("defaultFetchCandles", () => {
     expect(r.data[0].timestamp).toBe(T0 + MIN);
   });
 
+  // 空文字の環境変数は未設定として扱う。空のまま使うと、ホストの無い URL へ取りに行って毎回失敗する。
+  it("BITBANK_PUBLIC_BASE_URL が空文字なら既定の取得先を使う", async () => {
+    vi.stubEnv("BITBANK_PUBLIC_BASE_URL", "");
+    try {
+      const fetchImpl = mockFetch(FIXTURE);
+      const fc = defaultFetchCandles({ fetchImpl });
+      await fc("btc_jpy", T0, T0 + MIN);
+      expect(String(fetchImpl.mock.calls[0]?.[0])).toMatch(
+        /^https:\/\/public\.bitbank\.cc\/btc_jpy\/candlestick\/1min\//,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("issues one request per UTC date in range", async () => {
     const fetchImpl = mockFetch(FIXTURE);
     const fc = defaultFetchCandles({ baseUrl: "https://example.test", fetchImpl });

@@ -72,7 +72,8 @@ const STREAM_MAX_PAYLOAD = 1024;
  *   巻き戻しはしないので、メモリには注文が残ったまま応答は失敗になる。
  *
  * root に足したフックは `register()` したプラグインにも継承されるので、互換ルートと
- * `/_control/` の両方に効く。control の許可判定（403）は `onRequest` なので先に走る。
+ * `/_control/` の両方に効く。control の許可判定（403）は `onRequest` なので先に走り、本文を
+ * 文字列で送るので `preSerialization` の差し替えも受けない（`src/routes/control.ts`）。
  */
 function registerDegradedGuard(fastify: FastifyInstance, store: SessionStore): void {
   // 分類漏れは起動時に落とす。判定自体は fail-closed だが、読み取り経路を載せ忘れると
@@ -83,7 +84,7 @@ function registerDegradedGuard(fastify: FastifyInstance, store: SessionStore): v
   });
 
   // 断るべき要求か。経路が決まっていない要求（未登録のパス）は触らない。触ると
-  // 劣化中だけ 404 が別の応答に化ける（対応表の「共通形式でない応答」の (b)）。
+  // 劣化中だけ 404 が別の応答に化ける（`docs/fidelity.md` の「共通形式でない応答」節）。
   // 断るなら**その経路の url**を返す。真偽値だけを返して呼び出し側が url を引き直すと、
   // 同じ `routeOptions.url` を 2 度読むうえ、そちらでは型が `string | undefined` のままで
   // 非 null アサーションが要る。判定と url を 1 つの返り値にすれば両方消える。
@@ -136,7 +137,7 @@ function registerDegradedGuard(fastify: FastifyInstance, store: SessionStore): v
  *
  * 番号の出典は errors.md。`ErrorCode.INVALID_PARAMETER`（20003）はこのリポジトリでは
  * パラメータエラーに流用しているが、**ここで使っているのは公式どおりの
- * 「ACCESS-KEY not found.」の意味**である（`docs/fidelity.md` のエラーコード行）。
+ * 「ACCESS-KEY not found.」の意味**である（`docs/fidelity.md` の「エラーコード」節）。
  */
 function registerNotFoundHandler(fastify: FastifyInstance): void {
   fastify.setNotFoundHandler(async (request, reply) => {

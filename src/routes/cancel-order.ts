@@ -4,7 +4,7 @@ import { cancelOrder } from "../engine/transitions.ts";
 import { CancelOrderRequestSchema, CancelOrdersRequestSchema } from "../schemas/requests.ts";
 import { ErrorCode, type ErrorCodeValue, err, ok } from "./envelope.ts";
 import { formatOrder } from "./format.ts";
-import { asRecord, isMissing } from "./params.ts";
+import { asRecord, isMissing, isOrderIdArray, isOrderIdValue } from "./params.ts";
 
 /**
  * `cancel_orders` の `order_ids` の上限。公式のパラメータ表が持つ値そのもの
@@ -42,7 +42,7 @@ function cancelSchemaErrorCode(
   return paths.includes(idField) ? idCode : ErrorCode.INVALID_PARAMETER;
 }
 
-function terminalCancelCode(order: OrderRecord): number | null {
+function terminalCancelCode(order: OrderRecord): ErrorCodeValue | null {
   if (order.status === "CANCELED_UNFILLED" || order.status === "CANCELED_PARTIALLY_FILLED") {
     return ErrorCode.ALREADY_CANCELED;
   }
@@ -60,6 +60,11 @@ export const cancelOrderRoutes: FastifyPluginAsync = async (fastify) => {
     }
     if (isMissing(body.order_id)) {
       return err(ErrorCode.MISSING_ORDER_ID);
+    }
+    // id は照会（`GET order`）と同じ判定で読む。スキーマは型しか見ないので、`"abc"` や `1.5` を
+    // 通してしまい、存在しない注文の `50009` になる（照会なら `40013`）。
+    if (!isOrderIdValue(body.order_id)) {
+      return err(ErrorCode.INVALID_ORDER_ID);
     }
     const parsed = CancelOrderRequestSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -94,6 +99,11 @@ export const cancelOrderRoutes: FastifyPluginAsync = async (fastify) => {
     if (isMissing(body.order_ids)) {
       return err(ErrorCode.MISSING_ORDER_IDS);
     }
+    // 照会（`orders_info`）と同じ判定で読む。スキーマだけだと `["abc"]` や `[1.5]` が通り、
+    // 存在しない id として読み飛ばされる（照会なら `40014`）。
+    if (!isOrderIdArray(body.order_ids)) {
+      return err(ErrorCode.INVALID_ORDER_ID_ARRAY);
+    }
     const parsed = CancelOrdersRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       return err(
@@ -123,7 +133,7 @@ export const cancelOrderRoutes: FastifyPluginAsync = async (fastify) => {
     for (const id of wantIds) {
       const target = working.orders.find((o) => o.id === id && o.pair === parsed.data.pair);
       // そのペアの注文に解決しない id（存在しない / 別のペア）は黙って飛ばす。
-      // エラーにはせず、解決した分だけ取り消す（docs/fidelity.md の同行）。
+      // エラーにはせず、解決した分だけ取り消す（`docs/fidelity.md` の「取消済み・約定済みの取消」節）。
       if (!target) continue;
       const terminal = terminalCancelCode(target);
       if (terminal !== null) return err(terminal);

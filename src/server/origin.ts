@@ -21,7 +21,7 @@ import type { FastifyRequest } from "fastify";
 /** ループバックを指すホスト名。URL のホスト名の形（IPv6 は角括弧つき）で比べる。 */
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/** `http://` を補って URL として読み、ホスト名を返す。読めなければ `null`。 */
+/** URL として読み、ホスト名を返す。読めなければ `null`。`Host` の値には呼び出し側が `http://` を補う。 */
 function hostnameOf(url: string): string | null {
   try {
     return new URL(url).hostname;

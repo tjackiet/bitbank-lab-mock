@@ -1385,6 +1385,25 @@ describe("足の取得を待っている間に状態が変わった tick", () =>
     expect(store.state().lastTickAt).toBe(iso(T0 + 2 * MIN));
   });
 
+  it("遅れて終わった tick は、待っている間の変更が付けた updatedAt を戻さない", async () => {
+    const { fetchCandles, waiting, resume } = gatedFetch();
+    const store = new SessionStore(
+      buildState({ orders: [buildOrder()], lastTickAt: iso(T0), updatedAt: iso(T0) }),
+      { path: null, fillMode: "market", fetchCandles },
+    );
+    await Promise.all([
+      store.tick(T0 + MIN),
+      (async () => {
+        await waiting;
+        // `/_control/` の fill のように、時計（lastTickAt）は動かさず updatedAt だけが進む変更。
+        await store.commit({ ...store.state(), updatedAt: iso(T0 + 5 * MIN) });
+        resume();
+      })(),
+    ]);
+    expect(store.state().lastTickAt).toBe(iso(T0 + MIN));
+    expect(store.state().updatedAt).toBe(iso(T0 + 5 * MIN));
+  });
+
   it("待っている間に reset されたら、新しい状態には何もしない", async () => {
     const { fetchCandles, waiting, resume } = gatedFetch([candle(T0, 100, 100, 100, 100)]);
     const store = new SessionStore(

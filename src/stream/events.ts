@@ -88,14 +88,19 @@ function message(method: PrivateStreamMethod, param: unknown): PrivateStreamMess
  *
  * 「最後に記録した約定」ではなく「最も遅い時刻」を採る。`POST /_control/tick` は過去の足を
  * 流し直せるので、記録順と時刻順が食い違うことがある（`docs/fidelity.md` の
- * 「control の時計」）。時刻として解釈できない値（壊れた状態ファイル）は比較で負けるので、
- * 解釈できる値があればそちらが残る。
+ * 「control の時計」）。時刻として解釈できない値（壊れた状態ファイル）は、並びの前後どちらに
+ * あっても解釈できる値に負ける。解釈できる値が 1 つでもあれば、そちらが残る。
  */
 function lastExecutedAtByOrder(trades: TradeRecord[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const t of trades) {
     const current = out.get(t.orderId);
-    if (current === undefined || Date.parse(t.executedAt) > Date.parse(current)) {
+    // `current` が解釈できない値のときは `有効 > NaN` が偽になるので、別に見て置き換える。
+    if (
+      current === undefined ||
+      Number.isNaN(Date.parse(current)) ||
+      Date.parse(t.executedAt) > Date.parse(current)
+    ) {
       out.set(t.orderId, t.executedAt);
     }
   }

@@ -4,7 +4,7 @@
 
 ## プロジェクトの位置づけ
 
-- 挙動確認・検証目的で作成している bitbank Private REST API モック（パッケージ名 `bitbank-lab-mock`、リポジトリ名 `bitbank-mock-api`）。
+- 挙動確認・検証目的で作成している bitbank Private REST API モック（パッケージ名もリポジトリ名も `bitbank-lab-mock`）。
 - **bitbank 公式のテスト環境ではない。** 公開ドキュメントに準拠した近似で、動作保証はしない。bitbank バグバウンティプログラムの対象範囲外。
 - 実 API との差分は [`docs/fidelity.md`](docs/fidelity.md) に従う。**挙動の根拠は実装より先にこれを読む。**
 - 使い方の手引きは [`docs/operations.md`](docs/operations.md)（起動・認証・状態ファイル）、[`docs/control.md`](docs/control.md)（`/_control/`）、[`docs/private-stream.md`](docs/private-stream.md)。[`README.md`](README.md) は入口で、細部は書かない。挙動の細かい規則は `docs/fidelity.md` に、手順はこの 3 つに書く。
@@ -42,7 +42,7 @@
 - `src/` と `tests/` はディレクトリ構成を対応させる（`src/engine/match.ts` → `tests/engine/match.test.ts`）。例外は `tests/structure.test.ts` に理由つきで書いてあり、対応が崩れるとテストが失敗する。
 - **テストから外へリクエストを出さない。** `SessionStore` は `fetchCandles` を渡し忘れると実際の公開 API へリクエストを出すので、テストではスタブ（`tests/routes/helpers.ts` の `stubFetchCandles()` など）を渡すか `fillMode: "manual"` にする。忘れても `tests/network-guard.ts` が `undici` の送信を止めてそのテストを失敗させる（`fetch failed` ではなく「テストから外向きの fetch が呼ばれました」が出たらこれ）。ローカルのサーバと通信する必要があるときは `tests/server-process.ts` で起動して子プロセスから呼ぶ。
 - 互換ルート（`/v1/user/...`）は `src/routes/envelope.ts` の `ok()` / `err()` を使い、共通形式で返す。成功は `{ success: 1, data }`、失敗は `{ success: 0, data: { code } }`。code は同ファイルの `ErrorCode` から選ぶ（残高不足 `60001`、注文が見つからない `50009`）。登録は `src/server/http.ts` の `buildServer()`。
-- `/_control/` は bitbank API に無い実験用の API で、共通形式ではなく普通の JSON を返す。失敗は HTTP ステータス（400 / 403 / 404 / 409、状態ファイルへの書き出しに失敗した後は 503）。`BITBANK_MOCK_CONTROL=1` のときだけ登録し、非ループバックには `X-Control-Token` を要求する。実装は `src/routes/control.ts`。
+- `/_control/` は bitbank API に無い実験用の API で、共通形式ではなく普通の JSON を返す。失敗は HTTP ステータス（400 / 403 / 404 / 409、状態ファイルへの書き出しに失敗した後は 503）。`BITBANK_MOCK_CONTROL=1` のときだけ登録し、手元以外（接続元・`Host`・`Origin` のどれかがループバックでない）からのリクエストには `X-Control-Token` を要求する。実装は `src/routes/control.ts`。
 - 注文のデータは `src/engine/state.ts` の `OrderRecord` だけに置く（同じ情報を別の場所に重ねて置かない）。状態全体は `PaperState`（zod、`version: 3`）。
 - **`SessionStore` の `_state` は `setState()` 以外から書き換えない。** private stream（`src/stream/`）は `SessionStore.onStateChange()` が渡す差し替えの前後の差からイベントを作る。`setState()` を通れば新しい処理にも通知が自動で付き、迂回すると stream に通知されない。WebSocket のエンドポイントは `GET /_stream/private`（bitbank API には無い。実 API は PubNub）で、挙動は `docs/fidelity.md` の「private stream」から始まる一連の節に従う。
 - 遷移関数を通る限り `src/engine/invariants.ts` の不変量は破れない（一覧は `docs/fidelity.md` の「6 本の不変量」。移行してきた状態などの例外も同ファイル）。状態を変える変更を入れたら `tests/engine/invariants.test.ts` も確認する（fast-check のプロパティテスト）。

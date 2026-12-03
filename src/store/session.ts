@@ -424,11 +424,10 @@ export class SessionStore {
     const pairs = new Set(activeOrders(this._state).map((o) => o.pair));
     const lastMs = Date.parse(this._state.lastTickAt);
     const tickFrom = this._state.lastTickAt;
-    // `/_control/tick` で進めた lastTickAt が実時刻より先にあると、取得範囲
-    // (lastMs, nowMs) が逆転する。逆転した範囲で外へ問い合わせても、返った足は
-    // runTick の窓（fromMs = min(lastTickAt, nowMs) 以上 nowMs 以下）から全部外れて
-    // 1 本も約定しない。無駄な問い合わせなので取得ごと飛ばし、黙って止まらないよう
-    // 警告を出す（この後 lastTickAt は nowMs で上書きされるので、次の tick は通る）。
+    // `/_control/tick` で進めた lastTickAt が実時刻より先にあると、判定の窓（足の終わりが
+    // min(lastTickAt, nowMs) より後で nowMs 以前）が空になり、足を取っても 1 本も約定しない。
+    // 無駄な問い合わせなので取得ごと飛ばし、黙って止まらないよう警告を出す
+    // （この後 lastTickAt は nowMs で上書きされるので、次の tick は通る）。
     // ログには生の値を出さない（改行・制御文字で行を割られないよう JSON で包む）。
     const clockAhead = lastMs > nowMs;
     if (clockAhead && pairs.size > 0) {
@@ -441,11 +440,19 @@ export class SessionStore {
     // 進めていることがある。そのときは進んだ時計を残す。遅れて終わった tick が自分の時刻を
     // 書くと、判定済みの範囲を表す時計が戻ってしまう。開始時に時計が先にあった回（`clockAhead`）は
     // 取得を待たずに現在時刻へ戻すので、この対象にしない。
+    // `updatedAt` も同じで、待っている間の変更（`/_control/` の fill など）が付けた時刻のほうが
+    // 遅ければそちらを残す。時計が進んでいなくても、`updatedAt` だけが進んでいることがある。
     const keepNewerClock = (next: PaperState): PaperState => {
       if (clockAhead) return next;
       const current = this._state;
-      if (!(Date.parse(current.lastTickAt) > nowMs)) return next;
-      return { ...next, lastTickAt: current.lastTickAt, updatedAt: current.updatedAt };
+      const updatedAt =
+        Date.parse(current.updatedAt) > Date.parse(next.updatedAt)
+          ? current.updatedAt
+          : next.updatedAt;
+      const lastTickAt =
+        Date.parse(current.lastTickAt) > nowMs ? current.lastTickAt : next.lastTickAt;
+      if (updatedAt === next.updatedAt && lastTickAt === next.lastTickAt) return next;
+      return { ...next, lastTickAt, updatedAt };
     };
     let totalFilled = 0;
     for (const pair of pairs) {
@@ -502,7 +509,10 @@ export class SessionStore {
         },
       );
       if (!sr.success) {
-        this.logger.warn(`tick: runTick failed for ${pair}: ${sr.error}`);
+        // pair も理由も安全な文字だけだが、直前の warn と揃えて包む。
+        this.logger.warn(
+          `tick: runTick failed for ${JSON.stringify(pair)}: ${JSON.stringify(sr.error)}`,
+        );
         continue;
       }
       totalFilled += sr.data.filled.length;
@@ -571,8 +581,8 @@ export class SessionStore {
    *
    * `saveState` は同期的に JSON 化するので、ここで読んだ `this._state` がそのまま着地する。
    * 書き込みに失敗しても throw しない。`_persistHealth` へ記録して warn を出すだけである。
-   * ルートは `await store.persist()` の戻りを見ていないので、ここで投げるとハンドラの
-   * 未捕捉例外になり、封筒でない 500 が返る。
+   * ルートが呼ぶ `commit()` と `reset()` は書き込みの成否を返さないので、ここで投げると
+   * ハンドラの未捕捉例外になり、封筒でない 500 が返る。
    *
    * **既定（`BITBANK_MOCK_PERSIST_FAILURE=degrade`）では、この失敗の引き金になった要求も
    * 断る**（`buildServer()` の `preSerialization` が応答を差し替える）。`write()` は互換ルートと

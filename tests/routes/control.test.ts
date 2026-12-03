@@ -1327,6 +1327,94 @@ describe("POST /_control/reset の本文の形", () => {
   });
 });
 
+describe("POST /_control/orders/:order_id/fill の本文の形", () => {
+  // 形の違う本文を「本文なし」と同じに扱うと、`amount` を指定したつもりのリクエストが
+  // 残量すべての約定になる。
+  it.each([
+    ["text/plain の文字列", "text/plain", "amount=0.0005"],
+    ["JSON の配列", "application/json", "[]"],
+    ["JSON の null", "application/json", "null"],
+    ["JSON の文字列", "application/json", '"x"'],
+  ])("%s は 400 INVALID_BODY で、約定させない", async (_name, contentType, payload) => {
+    const { fastify, store } = await buildControl();
+    try {
+      const before = store.state();
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/orders/1/fill",
+        headers: { "content-type": contentType },
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({ error: "INVALID_BODY" });
+      expect(store.state()).toBe(before);
+    } finally {
+      await fastify.close();
+    }
+  });
+
+  it("存在しない注文は、本文の形より先に 404 を返す", async () => {
+    const { fastify } = await buildControl();
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/orders/999/fill",
+        headers: { "content-type": "application/json" },
+        payload: "[]",
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toEqual({ error: "ORDER_NOT_FOUND" });
+    } finally {
+      await fastify.close();
+    }
+  });
+
+  it("本文なしと {} は、残量すべてを指値で約定させる", async () => {
+    for (const payload of [undefined, {}]) {
+      const { fastify, store } = await buildControl();
+      try {
+        const res = await fastify.inject({
+          method: "POST",
+          url: "/_control/orders/1/fill",
+          payload,
+        });
+        expect(res.statusCode).toBe(200);
+        expect(store.state().orders[0]?.status).toBe("FULLY_FILLED");
+      } finally {
+        await fastify.close();
+      }
+    }
+  });
+});
+
+describe("POST /_control/tick の candle.timestamp", () => {
+  // `Number(null)` は 0 なので、そのまま読むと 1970 年の足になり、どの注文にも当たらない。
+  it("null は省略と同じに扱い、既定の時刻の足として約定させる", async () => {
+    const { fastify, store } = await buildControl();
+    try {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/tick",
+        payload: {
+          pair: "btc_jpy",
+          candle: {
+            open: 4_900_000,
+            high: 4_900_000,
+            low: 4_900_000,
+            close: 4_900_000,
+            timestamp: null,
+          },
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().filled).toHaveLength(1);
+      expect(store.state().orders[0]?.status).toBe("FULLY_FILLED");
+    } finally {
+      await fastify.close();
+    }
+  });
+});
+
 describe("/_control/stream", () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {

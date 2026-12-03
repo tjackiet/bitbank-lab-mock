@@ -6,8 +6,9 @@
 
 - [ ] 目的 / 変更概要を記載した
 - [ ] テストを追加・更新した
-- [ ] `npm test` が green
+- [ ] `npm run lint` が green
 - [ ] `npm run typecheck` が green
+- [ ] `npm run coverage` が green
 - [ ] シークレット（API キー / secret 等）を含めていない
 - [ ] 必要なドキュメントを更新した
-- [ ] 公式ドキュメントに無い挙動を推測で決めた場合、`docs/fidelity.md` に追記した
+- [ ] API ドキュメントに無い挙動を追加・変更した場合、`docs/fidelity.md` も直した

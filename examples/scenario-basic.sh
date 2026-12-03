@@ -9,7 +9,8 @@ set -euo pipefail
 
 BASE="${BITBANK_MOCK_URL:-http://127.0.0.1:14000}"
 
-# /_control/ は非ループバックからの要求で X-Control-Token の一致を求める。
+# /_control/ は、手元以外（接続元・Host・Origin のどれかがループバックでない）からのリクエストに
+# X-Control-Token の一致を求める。
 control_headers=(-H "content-type: application/json")
 if [[ -n "${BITBANK_MOCK_CONTROL_TOKEN:-}" ]]; then
   control_headers+=(-H "X-Control-Token: ${BITBANK_MOCK_CONTROL_TOKEN}")
@@ -115,9 +116,9 @@ jpy_balance
 
 # ---- private stream の切断 ----
 # 状態を残したまま stream を切り、繋がらない時間を作る（docs/fidelity.md の「private stream の切断」節）。
-# WebSocket の接続は curl では張れないので、ここで見るのは口の応答と、切れている間も REST が通ること
+# WebSocket の接続は curl では張れないので、ここで見るのはエンドポイントの応答と、切れている間も REST が通ること
 # だけである。利用側のクライアントが繋いでいれば、disconnect で close code 1001 が届き、refuse の間の
-# 繋ぎ直しは upgrade の前に 503 で断られる。
+# 繋ぎ直しには upgrade の前に 503 が返る。
 #
 # **refuse を先に入れてから disconnect する。** 逆の順だと、その間に利用側が繋ぎ直せてしまう。
 # 切っている間の変化を後から stream で届けたいなら、refuse の前に /_control/stream/hold し、
@@ -125,7 +126,7 @@ jpy_balance
 #
 # 途中の検査で止まっても受け付けない状態を残さないよう、refuse の前に終了時の後始末を掛けて、
 # accept で戻す（同じモックへ繋ぐ他のクライアントが 503 を受け続けないため）。後始末の失敗は
-# 握りつぶし、スクリプトの終了コードは変えない。戻せなかったときも、次に流したときの冒頭の
+# 無視し、スクリプトの終了コードは変えない。戻せなかったときも、次に流したときの冒頭の
 # reset で戻る。
 restore_stream() {
   curl -sS -X POST "$BASE/_control/stream/accept" "${control_headers[@]}" -d '{}' \
@@ -133,7 +134,7 @@ restore_stream() {
 }
 trap restore_stream EXIT
 
-echo "stream refuse（新しい接続を断る）:"
+echo "stream refuse（新しい接続を受け付けない）:"
 refuse_json="$(curl -fsS -X POST "$BASE/_control/stream/refuse" "${control_headers[@]}" -d '{}')"
 echo "$refuse_json"
 require_match "$refuse_json" '"accepting":false' "refuse の応答"

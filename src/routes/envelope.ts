@@ -19,7 +19,7 @@ export function ok<T>(data: T): Envelope<T> {
  * 実 API も 404 + 封筒 `10000`）。`/_control/` は bitbank API に無い口なので、
  * この規則の対象外（素の JSON + HTTP ステータス）。
  */
-export function err(code: number): Envelope<never> {
+export function err(code: ErrorCodeValue): Envelope<never> {
   return { success: 0, data: { code } };
 }
 
