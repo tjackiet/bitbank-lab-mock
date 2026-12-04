@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { unlinkSync } from "node:fs";
+import { readFileSync, unlinkSync } from "node:fs";
 import { type FileHandle, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
@@ -31,6 +31,13 @@ function isAlive(pid: number): boolean {
 
 type Holder = { pid: number; host: string | null; token: string | null };
 
+function parseHolder(raw: string): Holder | null {
+  const [pidLine = "", hostLine = "", tokenLine = ""] = raw.split("\n");
+  const pid = Number(pidLine.trim());
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return { pid, host: hostLine.trim() || null, token: tokenLine.trim() || null };
+}
+
 /** ファイルが無ければ "missing"、pid が読めなければ null を返す。ENOENT 以外の読み取りの失敗は投げる。 */
 async function readHolder(lockPath: string): Promise<Holder | "missing" | null> {
   let raw: string;
@@ -40,10 +47,7 @@ async function readHolder(lockPath: string): Promise<Holder | "missing" | null> 
     if (errorCode(e) === "ENOENT") return "missing";
     throw e;
   }
-  const [pidLine = "", hostLine = "", tokenLine = ""] = raw.split("\n");
-  const pid = Number(pidLine.trim());
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  return { pid, host: hostLine.trim() || null, token: tokenLine.trim() || null };
+  return parseHolder(raw);
 }
 
 /** 読めないときは pid が読めないのと同じに扱い、奪わない。 */
@@ -186,13 +190,13 @@ async function createLockFile(lockPath: string, token: string): Promise<void> {
 function makeLock(lockPath: string, token: string): StateLock {
   let removed = false;
 
-  // exit のハンドラは同期でしか動けないので unlinkSync を使う。
+  // exit のハンドラは同期でしか動けないので、同期の API で読んで消す。
   const onExit = () => {
     if (removed) return;
     removed = true;
     tokensHeldByThisProcess.delete(token);
     try {
-      unlinkSync(lockPath);
+      if (parseHolder(readFileSync(lockPath, "utf8"))?.token === token) unlinkSync(lockPath);
     } catch {
       /* 消せなくても停止は妨げない */
     }
@@ -203,10 +207,15 @@ function makeLock(lockPath: string, token: string): StateLock {
     path: lockPath,
     async release() {
       if (removed) return;
-      try {
-        await unlink(lockPath);
-      } catch (e) {
-        if (errorCode(e) !== "ENOENT") throw e;
+      // 識別子が自分のものでなければ消さない。別のプロセスが作り直したロックファイルを消すと二重起動になる。
+      // 読んでから消すまでの間に作り直される競合は残る。
+      const holder = await readHolder(lockPath);
+      if (holder !== "missing" && holder?.token === token) {
+        try {
+          await unlink(lockPath);
+        } catch (e) {
+          if (errorCode(e) !== "ENOENT") throw e;
+        }
       }
       // 消せてから印を付けて exit の保険を外す。先に外すと、unlink が失敗したときにロックファイルが残る。
       removed = true;
