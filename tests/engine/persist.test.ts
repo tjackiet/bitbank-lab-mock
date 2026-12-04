@@ -714,6 +714,32 @@ describe("v3 からの移行", () => {
     expect(r.data.balances).toEqual({ jpy: "999914.7748524", xrp: "1" });
   });
 
+  // 状態ファイルは手数料を作った料率を持たない。起動時の料率が違っても、手数料を消さない。
+  it.each([0, 0.0012])("手数料は起動時の料率（%s）に依らない桁へ丸める", async (feeRate) => {
+    const v3 = {
+      ...toV3(buildState()),
+      balances: { jpy: 9_999_999.994994, btc: 0.0001 },
+      orders: [
+        {
+          ...V3_ORDER,
+          price: 50,
+          startAmount: 0.0001,
+          executedAmount: 0.0001,
+          executedNotional: 0.005,
+        },
+      ],
+      trades: [{ ...V3_TRADE, tradeId: "1", amount: 0.0001, price: 50, feeQuote: 0.000006 }],
+      nextOrderSeq: 2,
+      nextTradeSeq: 2,
+    };
+    await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
+
+    const r = await loadState(path, { feeRate });
+    if (!r.success || !r.data) throw new Error("移行に失敗した");
+    expect(r.data.trades[0]?.feeQuote).toBe("0.000006");
+    expect(r.data.balances.jpy).toBe("9999999.994994");
+  });
+
   // 丸めた分だけ等式がずれ得るので、v3 の不変量の違反は v1 / v2 と同じく warn にとどめる。
   it("不変量の違反は warn を出して読み込む", async () => {
     await writeFile(path, `${JSON.stringify(toV3(INVARIANT_BREAKING), null, 2)}\n`, "utf-8");

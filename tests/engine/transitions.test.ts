@@ -331,6 +331,47 @@ describe("fillOrder", () => {
   });
 
   /**
+   * 手数料は約定ごとに丸めるので、18 桁より細かい端数が出る部分約定では、残量のロックが差し引き後の
+   * 残高を最小単位だけ上回り得る。そのときは不変量 6 を守るため受け付けない。
+   */
+  describe("買いの部分約定と、手数料の丸め", () => {
+    const AMOUNT = "0.998801438274071115";
+    const PART = "0.499400719137035557";
+
+    /** 残高をロック額ちょうどにした指値買い（価格 1、既定の手数料率でロック額 1）。 */
+    function placed(jpy: string) {
+      const r = placeOrder(
+        buildState({ balances: { jpy } }),
+        { pair: "btc_jpy", side: "buy", type: "limit", amount: AMOUNT, price: "1" },
+        NOW,
+      );
+      if (!r.success) throw new Error(r.error);
+      return r.data.state;
+    }
+
+    it("残量のロックが残高を上回る部分約定は INVALID_AMOUNT で、状態を変えない", () => {
+      const state = placed("1");
+      const before = JSON.stringify(state);
+      expect(fillOrder(state, "1", "1", PART, LATER)).toEqual({
+        success: false,
+        error: TransitionError.INVALID_AMOUNT,
+      });
+      expect(JSON.stringify(state)).toBe(before);
+
+      // 残量すべての約定は、差し引きがロック額を超えないので受け付ける。
+      const all = fillOrder(state, "1", "1", AMOUNT, LATER);
+      if (!all.success) throw new Error(all.error);
+      expect(invariantViolations(all.data.state)).toEqual([]);
+    });
+
+    it("残高に余裕があれば、同じ部分約定を受け付ける", () => {
+      const r = fillOrder(placed("1.000000000000000001"), "1", "1", PART, LATER);
+      if (!r.success) throw new Error(r.error);
+      expect(invariantViolations(r.data.state)).toEqual([]);
+    });
+  });
+
+  /**
    * 発注数量 `1e15` の付近でも、最小単位の部分約定を約定済み数量へ反映する。
    * 倍精度では 1 ulp が `0.125` になる大きさで、`0.0001` を足しても値が変わらなかった。
    */

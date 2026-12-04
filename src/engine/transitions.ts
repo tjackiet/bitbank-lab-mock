@@ -204,17 +204,25 @@ export function fillOrder(
     executedAt: at,
   };
 
-  return ok({
-    state: {
-      ...replaceOrder(state, order),
-      balances,
-      trades: [...state.trades, trade],
-      nextTradeSeq: state.nextTradeSeq + 1,
-      updatedAt: at,
-    },
-    order,
-    trade,
-  });
+  const next: PaperState = {
+    ...replaceOrder(state, order),
+    balances,
+    trades: [...state.trades, trade],
+    nextTradeSeq: state.nextTradeSeq + 1,
+    updatedAt: at,
+  };
+  // 手数料は約定ごとに丸めるので、18 桁より細かい端数が出る部分約定では、残量のロックが差し引き後の
+  // 残高を最小単位だけ上回り得る（不変量 6）。全約定と、桁に載った値の約定では起きない。
+  if (
+    current.side === "buy" &&
+    current.price != null &&
+    !fully &&
+    availableUnits(next, quote, feeRate) < 0n &&
+    availableUnits(state, quote, feeRate) >= 0n
+  ) {
+    return fail(TransitionError.INVALID_AMOUNT);
+  }
+  return ok({ state: next, order, trade });
 }
 
 export function cancelOrder(state: PaperState, orderId: string, at: string): TransitionResult {

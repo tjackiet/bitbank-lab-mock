@@ -202,11 +202,16 @@ function migrateToV3(v2: PaperStateV2): PaperStateV3 {
 }
 
 /**
- * 倍精度の誤差を除くため、各数量をそのフィールドが持ちうる桁へ四捨五入する。成行の約定価格は足の終値なので丸めない。
- * 代金は価格と数量の桁の和、手数料はさらに手数料率の桁を足した桁へ丸める。
+ * v3 の手数料を丸める桁で、代金の桁に足す分。状態ファイルは手数料を作った料率を持たず、起動時の料率と
+ * 同じとは限らないので、料率に依らない値にする。小数 8 桁までの料率で作った手数料は値が変わらない。
  */
-function migrateToV4(v3: PaperStateV3, feeRate: number): PaperState {
-  const feeDigits = decimalPlaces(decimalFromNumber(feeRate));
+const V3_FEE_RATE_DIGITS = 8;
+
+/**
+ * 倍精度の誤差を除くため、各数量をそのフィールドが持ちうる桁へ四捨五入する。成行の約定価格は足の終値なので丸めない。
+ * 代金は価格と数量の桁の和、手数料はさらに V3_FEE_RATE_DIGITS を足した桁へ丸める。
+ */
+function migrateToV4(v3: PaperStateV3): PaperState {
   const round = (n: number, digits: number) => roundDecimal(decimalFromNumber(n), digits);
   const notionalDigits = new Map<string, number>();
   const trades = v3.trades.map((t) => {
@@ -218,7 +223,7 @@ function migrateToV4(v3: PaperStateV3, feeRate: number): PaperState {
       ...t,
       amount: round(t.amount, amountDigits),
       price,
-      feeQuote: round(t.feeQuote, digits + feeDigits),
+      feeQuote: round(t.feeQuote, digits + V3_FEE_RATE_DIGITS),
     };
   });
   const orders = v3.orders.map((o) => {
@@ -246,14 +251,11 @@ function migrateToV4(v3: PaperStateV3, feeRate: number): PaperState {
   };
 }
 
-export function migrateToLatest(
-  parsed: z.infer<typeof PaperStateAnySchema>,
-  feeRate: number = DEFAULT_TAKER_FEE_RATE,
-): PaperState {
+export function migrateToLatest(parsed: z.infer<typeof PaperStateAnySchema>): PaperState {
   if (parsed.version === 4) return parsed;
-  if (parsed.version === 3) return migrateToV4(parsed, feeRate);
-  if (parsed.version === 1) return migrateToV4(migrateToV3(migrateToV2(parsed)), feeRate);
-  return migrateToV4(migrateToV3(parsed), feeRate);
+  if (parsed.version === 3) return migrateToV4(parsed);
+  if (parsed.version === 1) return migrateToV4(migrateToV3(migrateToV2(parsed)));
+  return migrateToV4(migrateToV3(parsed));
 }
 
 // 空文字は未設定として扱う（?? ではなく真偽で見て、src/server/config.ts の読み取りと揃える）。
@@ -285,7 +287,7 @@ export async function loadState(
     }
     const version = parsed.data.version;
     const feeRate = opts.feeRate ?? DEFAULT_TAKER_FEE_RATE;
-    const state = migrateToLatest(parsed.data, feeRate);
+    const state = migrateToLatest(parsed.data);
     const logger = opts.logger ?? noopLogger;
 
     const preconditions = preconditionViolations(state);
