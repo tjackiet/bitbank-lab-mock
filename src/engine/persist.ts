@@ -3,7 +3,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { decimalFromNumber, decimalPlaces, roundDecimal } from "./decimal.ts";
-import { invariantViolations, preconditionViolations } from "./invariants.ts";
+import {
+  invariantViolations,
+  quantityLimitViolations,
+  startAmountViolations,
+  structuralViolations,
+  unfillableOrderViolations,
+} from "./invariants.ts";
 import { balanceDigitsOf, precisionOf } from "./precision.ts";
 import {
   DEFAULT_TAKER_FEE_RATE,
@@ -275,8 +281,9 @@ export type LoadStateOptions = {
 };
 
 /**
- * 前提の違反があれば、v3 以降のファイルは読み込まず、v1 / v2 から移行したものは warn して読み込む。
- * 不変量の違反は v4 で作った状態だけ読み込まない。v3 からの移行は数量を丸めるので、丸めた分だけ等式がずれ得る。
+ * ID の一意性と採番の違反は、来歴に依らず読み込まない。startAmount > 0 の違反は v1 / v2 から移行したものだけ、
+ * 上限と不変量の違反は移行したものすべてで、warn を出して読み込む。移行は数量を丸めるので、丸めた分だけずれ得る。
+ * ただし v3 から移行したものは、約定させられない未約定の注文（unfillableOrderViolations()）があれば読み込まない。
  * 移行した状態を v4 で書き出したファイルは、migratedFrom が示す移行前の version の規則で検査する。
  */
 export async function loadState(
@@ -294,12 +301,25 @@ export async function loadState(
     const origin = state.migratedFrom ?? 4;
     const logger = opts.logger ?? noopLogger;
 
-    const preconditions = preconditionViolations(state);
-    if (preconditions.length > 0) {
-      const detail = `${preconditions.length} violation(s): ${preconditions.join("; ")}`;
-      if (origin >= 3) {
-        return { success: false, error: `paper state violates invariant preconditions: ${detail}` };
-      }
+    // 前提は 3 つに分けて扱う。ID と採番は来歴に依らず拒否する。startAmount > 0 は v1 / v2 由来だけ、
+    // 上限は移行した状態すべてで warn にとどめる（どちらも移行の丸めで破れ得る）。
+    // v3 の上限の違反のうち、約定させられない未約定の注文は拒否する。足が当たるたびにそのペアの tick が失敗し、
+    // market モードではその窓のほかの注文の約定も失われるため。v1 / v2 は以前から warn で読み込んでいるので変えない。
+    const startAmount = startAmountViolations(state);
+    const quantityLimit = quantityLimitViolations(state);
+    const rejected = [
+      ...structuralViolations(state),
+      ...(origin >= 3 ? startAmount : []),
+      ...(origin === 4 ? quantityLimit : []),
+      ...(origin === 3 ? unfillableOrderViolations(state) : []),
+    ];
+    if (rejected.length > 0) {
+      const detail = `${rejected.length} violation(s): ${rejected.join("; ")}`;
+      return { success: false, error: `paper state violates invariant preconditions: ${detail}` };
+    }
+    const tolerated = [...(origin < 3 ? startAmount : []), ...(origin < 4 ? quantityLimit : [])];
+    if (tolerated.length > 0) {
+      const detail = `${tolerated.length} violation(s): ${tolerated.join("; ")}`;
       // id に含まれる改行でログの行が分かれないよう、warn では JSON 文字列にして出す。
       logger.warn(
         `migrated paper state violates invariant preconditions: ${JSON.stringify(detail)}`,

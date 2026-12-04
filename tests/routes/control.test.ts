@@ -483,16 +483,29 @@ describe("/_control routes", () => {
   });
 
   // 0.0001 + 0.0002 は倍精度で 0.00030000000000000003。価格も数量も桁の格子点へ寄せて約定する。
-  it("fill は倍精度の誤差を含む price と amount を桁へ寄せる", async () => {
+  it("fill は倍精度の誤差を含む数値の price と amount を桁へ寄せる", async () => {
     const { fastify, store } = await setup();
     const res = await fastify.inject({
       method: "POST",
       url: "/_control/orders/1/fill",
-      payload: { price: "4899999.999999999", amount: 0.0001 + 0.0002 },
+      payload: { price: 4899999.999999999, amount: 0.0001 + 0.0002 },
     });
     expect(res.statusCode, res.body).toBe(200);
     expect(store.state().trades).toMatchObject([{ price: "4900000", amount: "0.0003" }]);
     expect(store.state().orders[0]?.executedAmount).toBe("0.0003");
+  });
+
+  /** 文字列は倍精度を通らないので寄せない（`docs/fidelity.md` の「数量・価格の精度」節）。 */
+  it.each([
+    ["price", { price: "4899999.999999999" }, "INVALID_PRICE"],
+    ["amount", { amount: "0.00030000000000000003" }, "INVALID_AMOUNT"],
+  ])("fill は桁から外れた文字列の %s を 400 にする", async (_label, payload, error) => {
+    const { fastify, store } = await setup();
+    const before = store.state();
+    const res = await fastify.inject({ method: "POST", url: "/_control/orders/1/fill", payload });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error });
+    expect(store.state()).toEqual(before);
   });
 
   it("returns 400 when price is not a finite positive number", async () => {
@@ -749,6 +762,47 @@ describe("/_control routes", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(store.state().trades).toHaveLength(1);
+  });
+
+  /**
+   * 足の価格は倍精度に直さず、10 進のまま指値と比べる。倍精度では 999999999999999.01 が
+   * 999999999999999 になり、指値ちょうどまで下がったとみなして買いを約定させていた。
+   */
+  it.each([
+    ["price", { price: "999999999999999.01" }],
+    [
+      "candle",
+      {
+        candle: {
+          open: "999999999999999.01",
+          high: "999999999999999.01",
+          low: "999999999999999.01",
+          close: "999999999999999.01",
+        },
+      },
+    ],
+  ])("tick は指値をわずかに上回る文字列の %s で買いを約定させない", async (_label, payload) => {
+    const state = buildState({
+      balances: { jpy: "1001200000000000" },
+      orders: [buildOrder({ side: "buy", price: "999999999999999", startAmount: 1 })],
+      nextOrderSeq: 2,
+    });
+    const { fastify, store } = await setup(state);
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/tick",
+      payload: { pair: "btc_jpy", ...payload },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().filled).toEqual([]);
+    expect(store.state().orders[0]?.status).toBe("UNFILLED");
+
+    const touched = await fastify.inject({
+      method: "POST",
+      url: "/_control/tick",
+      payload: { pair: "btc_jpy", price: "999999999999999" },
+    });
+    expect(touched.json().filled).toHaveLength(1);
   });
 
   // Date の表現範囲を超える timestamp は有限でも足として使えない。runTick の
@@ -1308,7 +1362,10 @@ describe("/_control routes", () => {
     ["btc が小数 11 桁", { balances: { btc: "0.12345678901" } }],
     ["initialJpy が小数 9 桁", { initialJpy: 0.123456789 }],
     ["最小単位に満たない 0 でない値", { balances: { btc: "0.00000000001" } }],
-  ])("reset は残高の桁に収まらない値（%s）を 400 で断り、状態を変えない", async (_l, payload) => {
+    // 文字列は倍精度を通らないので寄せない。数値なら寄せる許容幅の内の値も受け付けない。
+    ["許容幅の内で桁から外れた文字列", { balances: { btc: "0.30000000000000004" } }],
+    ["許容幅の内で桁から外れた jpy の文字列", { balances: { jpy: "10000000.000000001" } }],
+  ])("reset は残高の桁に収まらない値（%s）を 400 にし、状態を変えない", async (_l, payload) => {
     const { fastify, store } = await setup();
     const before = JSON.stringify(store.state());
     const res = await fastify.inject({ method: "POST", url: "/_control/reset", payload });
@@ -1974,10 +2031,10 @@ describe("runTick が約定を適用できないとき", () => {
     const candles = {
       btc_jpy: [
         {
-          open: 4_000_000,
-          high: 4_000_000,
-          low: 4_000_000,
-          close: 4_000_000,
+          open: "4000000",
+          high: "4000000",
+          low: "4000000",
+          close: "4000000",
           vol: 0,
           timestamp: Date.now() - 60_000,
         },
@@ -2437,6 +2494,9 @@ describe("/_control/ の数量・価格・残高の上限", () => {
     ["initialJpy", { initialJpy: 2e15 }],
     ["balances", { balances: { jpy: 0, btc: 2e15 } }],
     ["balances（レビューで見つかった値）", { balances: { jpy: 0, btc: 1e200 } }],
+    // 上限は寄せる前の値で見る。寄せた後で見ると、どちらも上限ちょうどに寄って通る。
+    ["initialJpy（上限をわずかに超える数値）", { initialJpy: 1_000_000_000_000_000.4 }],
+    ["balances（上限をわずかに超える文字列）", { balances: { jpy: "1000000000000000.000000004" } }],
   ])(
     "reset の %s が上限を超えると 400 INVALID_BALANCES で、状態を変えない",
     async (_name, payload) => {

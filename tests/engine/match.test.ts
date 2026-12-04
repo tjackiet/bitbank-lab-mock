@@ -271,7 +271,7 @@ describe("runTick fill judgment", () => {
       orders: [buildOrder({ side: "buy", price: 100, startAmount: 1 })],
     });
     const r = runTick(state, {
-      candles: [candle(T0 + MIN, 110, Number.POSITIVE_INFINITY, 50, 105)],
+      candles: [{ ...candle(T0 + MIN, 110, 120, 50, 105), high: "Infinity" }],
       nowMs: T0 + 2 * MIN,
       feeRate: 0,
     });

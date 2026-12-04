@@ -1,6 +1,7 @@
 import { fetch as undiciFetch } from "undici";
 import { z } from "zod";
-import { parseDecimalNumber } from "./precision.ts";
+import { type Decimal, tryUnits } from "./decimal.ts";
+import { decimalFromInput, parseDecimalNumber } from "./precision.ts";
 import type { FetchCandles, Result } from "./types.ts";
 
 export type FetchImpl = (url: string) => Promise<{
@@ -9,11 +10,15 @@ export type FetchImpl = (url: string) => Promise<{
   json(): Promise<unknown>;
 }>;
 
+/**
+ * 価格は 10 進で持つ。倍精度に直すと、上限の近くで指値との大小が変わる（999999999999999.01 が 999999999999999 になる）。
+ * vol は約定の判定に使わないので、数値のまま持つ。
+ */
 export type Candle = {
-  open: number;
-  high: number;
-  low: number;
-  close: number;
+  open: Decimal;
+  high: Decimal;
+  low: Decimal;
+  close: Decimal;
   vol: number;
   timestamp: number;
 };
@@ -36,22 +41,23 @@ export function isValidCandleTimestamp(timestamp: number): boolean {
 }
 
 export function isValidCandle(c: Candle): boolean {
-  const { open, high, low, close, vol, timestamp } = c;
-  if (![open, high, low, close, vol].every((n) => Number.isFinite(n))) return false;
-  if (!isValidCandleTimestamp(timestamp)) return false;
-  if (!(open > 0 && high > 0 && low > 0 && close > 0)) return false;
+  if (!Number.isFinite(c.vol) || !isValidCandleTimestamp(c.timestamp)) return false;
+  const [open, high, low, close] = [c.open, c.high, c.low, c.close].map(tryUnits);
+  if (open === null || high === null || low === null || close === null) return false;
+  if (!(open > 0n && high > 0n && low > 0n && close > 0n)) return false;
   return low <= open && open <= high && low <= close && close <= high;
 }
 
-/** 公式は string だが number も受ける。文字列は 10 進表記だけを数値として読む。 */
-const ohlcvValue = z.preprocess(parseDecimalNumber, z.number().finite());
+/** 公式は string だが number も受ける。文字列は 10 進表記だけを読む。価格は 10 進のまま、vol は数値にする。 */
+const ohlcvPrice = z.preprocess((v) => decimalFromInput(v) ?? Number.NaN, z.string());
+const ohlcvVol = z.preprocess(parseDecimalNumber, z.number().finite());
 
 const CandlestickSchema = z.object({
   candlestick: z.array(
     z.object({
       type: z.string(),
       ohlcv: z.array(
-        z.tuple([ohlcvValue, ohlcvValue, ohlcvValue, ohlcvValue, ohlcvValue, z.number()]),
+        z.tuple([ohlcvPrice, ohlcvPrice, ohlcvPrice, ohlcvPrice, ohlcvVol, z.number()]),
       ),
       // 値は使わないが、公式の必須フィールドの欠落を検出するために宣言する。
       timestamp: z.number(),

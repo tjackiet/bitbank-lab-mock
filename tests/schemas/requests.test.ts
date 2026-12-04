@@ -170,19 +170,27 @@ describe("本文の数値（bodyDecimal）", () => {
     const r = CreateOrderRequestSchema.safeParse({ ...base, amount: v, price: v });
     expect(r.success).toBe(true);
     if (r.success) {
-      expect(r.data.amount).toBe(v.trim());
-      expect(r.data.price).toBe(v.trim());
-      expect(Number(r.data.amount)).toBe(expected);
+      expect(r.data.amount).toEqual({ text: v.trim(), fromNumber: false });
+      expect(r.data.price).toEqual({ text: v.trim(), fromNumber: false });
+      expect(Number(r.data.amount.text)).toBe(expected);
     }
   });
 
+  /** 数値で送られた印を付けて渡す。桁へ寄せるのは数値で送られた値だけ（fitToDigits()）。 */
   it("数値は最短の 10 進の表記にして渡す", () => {
     const r = CreateOrderRequestSchema.safeParse({ ...base, amount: 0.1 + 0.2, price: 5_000_000 });
     expect(r.success).toBe(true);
     if (r.success) {
-      expect(r.data.amount).toBe("0.30000000000000004");
-      expect(r.data.price).toBe("5000000");
+      expect(r.data.amount).toEqual({ text: "0.30000000000000004", fromNumber: true });
+      expect(r.data.price).toEqual({ text: "5000000", fromNumber: true });
     }
+  });
+
+  it("数値で送られた印を本文から付けさせない", () => {
+    const forged = { text: "0.30000000000000004", fromNumber: true };
+    const r = CreateOrderRequestSchema.safeParse({ ...base, amount: forged, price: "1" });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(r.error.issues.map((i) => i.path[0])).toEqual(["amount"]);
   });
 
   it.each([

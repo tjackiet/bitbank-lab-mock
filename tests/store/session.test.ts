@@ -419,7 +419,7 @@ describe("SessionStore.now", () => {
       fetchCandles,
       now: () => T0 + MIN,
     });
-    expect(await store.getLatestPrice("btc_jpy")).toBe(105);
+    expect(await store.getLatestPrice("btc_jpy")).toBe("105");
     expect(calls).toEqual([[T0 + MIN - 5 * MIN, T0 + MIN]]);
   });
 });
@@ -464,7 +464,7 @@ describe("SessionStore の仮想時計", () => {
       buildState({ lastTickAt: new Date(T0 + 30 * 24 * 60 * MIN).toISOString() }),
       { path: null, fillMode: "manual", clockMode: "virtual", fetchCandles, now: () => T0 + MIN },
     );
-    expect(await store.getLatestPrice("btc_jpy")).toBe(105);
+    expect(await store.getLatestPrice("btc_jpy")).toBe("105");
     expect(calls).toEqual([[T0 + MIN - 5 * MIN, T0 + MIN]]);
   });
 

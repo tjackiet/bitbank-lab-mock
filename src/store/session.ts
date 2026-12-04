@@ -294,7 +294,7 @@ export class SessionStore {
   }
 
   /** 窓の既定は now() ではなく実時刻。仮想時計を先へ進めても足が取れるようにするため。 */
-  async getLatestPrice(pair: string, nowMs: number = this.clock()): Promise<number | null> {
+  async getLatestPrice(pair: string, nowMs: number = this.clock()): Promise<Decimal | null> {
     const r = await this.fetchCandlesTracked(pair, nowMs - LATEST_LOOKBACK_MS, nowMs);
     if (!r.success || r.data.length === 0) return null;
     return r.data.reduce((a, b) => (a.timestamp >= b.timestamp ? a : b)).close;
