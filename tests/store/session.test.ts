@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadState } from "../../src/engine/persist.ts";
-import { activeOrders, type PaperState } from "../../src/engine/state.ts";
+import { activeOrders, type OrderRecord, type PaperState } from "../../src/engine/state.ts";
 import type { FetchCandles } from "../../src/engine/types.ts";
 import { loadOrInitDefault, SessionStore } from "../../src/store/session.ts";
 import { buildOrder, buildState, candle } from "../engine/helpers.ts";
@@ -1222,6 +1222,26 @@ describe("SessionStore の状態の差し替えの通知", () => {
     const store = manualStore();
     store.replace(buildState({ orders: [buildOrder()] }));
     expect(() => Object.assign(store.state().orders[0]!, { price: 1 })).toThrow(TypeError);
+  });
+
+  it("配列だけ凍結されて渡されても、要素まで凍結する", () => {
+    const orders = Object.freeze([buildOrder()]) as OrderRecord[];
+    const store = manualStore(buildState({ orders }));
+    expect(() => Object.assign(store.state().orders[0]!, { price: 1 })).toThrow(TypeError);
+  });
+
+  // 履歴が長いと、約定の無い tick でもペアごとの差し替えのたびに全件をたどることになる。
+  it("引き継いだ注文と約定の配列は、差し替えのたびにたどり直さない", () => {
+    const orders = Array.from({ length: 100 }, (_, i) => buildOrder({ id: String(i + 1) }));
+    const store = manualStore(buildState({ orders }));
+    const freeze = vi.spyOn(Object, "freeze");
+    try {
+      store.replace({ ...store.state(), updatedAt: "2026-01-01T00:00:01.000Z" });
+      // 凍結するのは、新しい状態そのものと残高だけ。
+      expect(freeze).toHaveBeenCalledTimes(2);
+    } finally {
+      freeze.mockRestore();
+    }
   });
 
   it("同じ状態を渡し直しただけなら通知しない", () => {

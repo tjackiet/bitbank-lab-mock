@@ -58,12 +58,21 @@ export type SessionStoreOptions = {
   clockMode?: ClockMode;
 };
 
+/** 要素まで凍結し終えた配列。変わらない配列は次の状態へそのまま引き継がれるので、差し替えのたびにたどり直さない。 */
+const frozenLists = new WeakSet<readonly object[]>();
+
+/** Object.isFrozen(list) では判定しない。配列だけ凍結され、要素は凍結されていないことがある。 */
+function freezeList(list: readonly object[]): void {
+  if (frozenLists.has(list)) return;
+  for (const item of list) Object.freeze(item);
+  Object.freeze(list);
+  frozenLists.add(list);
+}
+
 /** state() の戻り値を直に書き換えると setState() を通らず stream に通知されないので、凍結して例外にする。 */
 function freezeState(state: PaperState): PaperState {
-  for (const o of state.orders) Object.freeze(o);
-  for (const t of state.trades) Object.freeze(t);
-  Object.freeze(state.orders);
-  Object.freeze(state.trades);
+  freezeList(state.orders);
+  freezeList(state.trades);
   Object.freeze(state.balances);
   return Object.freeze(state);
 }
