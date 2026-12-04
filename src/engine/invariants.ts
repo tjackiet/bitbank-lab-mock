@@ -2,10 +2,12 @@ import { fromUnits, mulUnits, toUnits } from "./decimal.ts";
 import {
   amountOf,
   DEFAULT_TAKER_FEE_RATE,
+  isActive,
   issuedSeqOf,
   isTerminal,
   lockedUnits,
   type PaperState,
+  remainingOf,
 } from "./state.ts";
 import { MAX_QUANTITY_UNITS } from "./transitions.ts";
 
@@ -38,6 +40,25 @@ export function quantityLimitViolations(state: PaperState): string[] {
     if (priceOver) violations.push(`quantity-limit: trade ${t.tradeId} price=${t.price}`);
     if (!amountOver && !priceOver && productOver(t.price, t.amount)) {
       violations.push(`quantity-limit: trade ${t.tradeId} price=${t.price} amount=${t.amount}`);
+    }
+  }
+  return violations;
+}
+
+/**
+ * 前提の上限のうち、未約定の指値で、価格か残量の代金が上限を超えるものを見る。fillOrder() が受け付けないので約定させられず、
+ * 足が当たると runTick() がそのペアの tick を丸ごと失敗にする。終端状態の注文と約定の記録は約定に使わないので見ない。
+ */
+export function unfillableOrderViolations(state: PaperState): string[] {
+  const violations: string[] = [];
+  for (const o of state.orders) {
+    if (!isActive(o) || o.price === null) continue;
+    const price = toUnits(o.price);
+    const remaining = remainingOf(o);
+    if (price > MAX_QUANTITY_UNITS || mulUnits(price, toUnits(remaining)) > MAX_QUANTITY_UNITS) {
+      violations.push(
+        `quantity-limit: active order ${o.id} price=${o.price} remaining=${remaining}`,
+      );
     }
   }
   return violations;

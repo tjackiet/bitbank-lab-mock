@@ -10,7 +10,7 @@ import {
   saveState,
   sweepOrphanTempFiles,
 } from "../../src/engine/persist.ts";
-import type { PaperState } from "../../src/engine/state.ts";
+import { type PaperState, remainingOf } from "../../src/engine/state.ts";
 import { fillOrder, placeOrder } from "../../src/engine/transitions.ts";
 import type { Logger } from "../../src/engine/types.ts";
 import { loadOrInitDefault } from "../../src/store/session.ts";
@@ -854,26 +854,32 @@ describe("v3 からの移行", () => {
   });
 
   // v3 は倍精度で上限を判定していた。43478260869565.22 × 23 は倍精度では 1e15 ちょうどだが、
-  // 正確には 1000000000000000.06 になる。v3 のモックが書けた状態なので、起動を止めない。
-  it("正確な積で初めて上限を超える v3 は、warn を出して読み込む", async () => {
-    const v3 = {
+  // 正確には 1000000000000000.06 になる。v3 のモックが書けた状態なので、終端状態の記録なら起動を止めない。
+  const OVER_LIMIT_V3_ORDER = {
+    ...V3_ORDER,
+    side: "sell",
+    price: 23,
+    startAmount: 43_478_260_869_565.22,
+  };
+
+  function overLimitV3(order: Record<string, unknown>, trades: unknown[] = []) {
+    return {
       ...toV3(buildState()),
       balances: { jpy: 0, btc: 1e15 },
-      orders: [
-        {
-          ...V3_ORDER,
-          side: "sell",
-          status: "UNFILLED",
-          price: 23,
-          startAmount: 43_478_260_869_565.22,
-          executedAmount: 0,
-          executedNotional: 0,
-        },
-      ],
-      trades: [],
+      orders: [{ ...OVER_LIMIT_V3_ORDER, ...order }],
+      trades,
       nextOrderSeq: 2,
-      nextTradeSeq: 1,
+      nextTradeSeq: trades.length + 1,
     };
+  }
+
+  it("正確な積で初めて上限を超える v3 は、終端状態の注文なら warn を出して読み込む", async () => {
+    const v3 = overLimitV3({
+      status: "CANCELED_UNFILLED",
+      canceledAt: "2026-01-01T00:02:00.000Z",
+      executedAmount: 0,
+      executedNotional: 0,
+    });
     await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
 
     const { logger, warnings } = collectingLogger();
@@ -886,6 +892,62 @@ describe("v3 からの移行", () => {
     expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
     expect(await loadState(path, { logger })).toEqual({ success: true, data: r.data });
     expect(warnings).toHaveLength(2);
+  });
+
+  // 未約定のまま残ると fillOrder() が代金の上限で受け付けず、足が当たるたびにそのペアの tick が失敗する。
+  it("残量の代金が上限を超える未約定の注文を持つ v3 は、v4 で書き出した後も読み込まない", async () => {
+    const v3 = overLimitV3({ status: "UNFILLED", executedAmount: 0, executedNotional: 0 });
+    await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
+    const message = "quantity-limit: active order 1 price=23 remaining=43478260869565.22";
+    const r = await loadState(path);
+    expect(r.success).toBe(false);
+    if (r.success) throw new Error("unreachable");
+    expect(r.error).toContain(message);
+
+    // 手で v4 に書き換えても、migratedFrom: 3 が残っていれば同じく読み込まない。
+    const migrated = {
+      ...buildState({
+        balances: { jpy: 0, btc: 1e15 },
+        orders: [buildOrder({ side: "sell", price: 23, startAmount: "43478260869565.22" })],
+      }),
+      migratedFrom: 3,
+    };
+    await writeFile(path, `${JSON.stringify(migrated, null, 2)}\n`, "utf-8");
+    const again = await loadState(path);
+    expect(again.success).toBe(false);
+    if (again.success) throw new Error("unreachable");
+    expect(again.error).toContain(message);
+  });
+
+  // 判定は残量の代金で行う。部分約定で残量の代金が上限以下になった注文は約定させられる。
+  it("残量の代金が上限以下の部分約定済みの注文を持つ v3 は、warn を出して読み込む", async () => {
+    const v3 = overLimitV3(
+      {
+        status: "PARTIALLY_FILLED",
+        executedAmount: 43_478_260_869_564.22,
+        executedNotional: 23 * 43_478_260_869_564.22,
+      },
+      [
+        {
+          ...V3_TRADE,
+          side: "sell",
+          tradeId: "1",
+          amount: 43_478_260_869_564.22,
+          price: 23,
+          feeQuote: 0,
+        },
+      ],
+    );
+    await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
+
+    const { logger, warnings } = collectingLogger();
+    const r = await loadState(path, { logger });
+    if (!r.success || !r.data) throw new Error("移行に失敗した");
+    expect(warnings).toContainEqual(
+      expect.stringContaining("quantity-limit: order 1 price=23 startAmount=43478260869565.22"),
+    );
+    expect(warnings.join("\n")).not.toContain("active order");
+    expect(remainingOf(r.data.orders[0]!)).toBe("1");
   });
 
   it("v4 で作った状態は、上限の違反で起動しない", async () => {
