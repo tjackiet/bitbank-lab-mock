@@ -1204,6 +1204,26 @@ describe("SessionStore の状態の差し替えの通知", () => {
     expect(seen).toEqual([{ prevOrders: 0, nextOrders: 1, kind: "update" }]);
   });
 
+  // state() の戻り値を直に書き換えると setState() を通らず、private stream に通知されない。
+  it.each([
+    ["残高", (s: PaperState) => Object.assign(s.balances, { jpy: 0 })],
+    ["注文", (s: PaperState) => Object.assign(s.orders[0]!, { status: "FULLY_FILLED" })],
+    ["注文の一覧", (s: PaperState) => s.orders.push(buildOrder({ id: "2" }))],
+    ["約定の一覧", (s: PaperState) => s.trades.splice(0)],
+    ["状態そのもの", (s: PaperState) => Object.assign(s, { nextOrderSeq: 99 })],
+  ])("state() の %s は書き換えられない", (_label, mutate) => {
+    const store = manualStore(buildState({ orders: [buildOrder()] }));
+    const before = JSON.stringify(store.state());
+    expect(() => mutate(store.state())).toThrow(TypeError);
+    expect(JSON.stringify(store.state())).toBe(before);
+  });
+
+  it("差し替えた後の状態も書き換えられない", () => {
+    const store = manualStore();
+    store.replace(buildState({ orders: [buildOrder()] }));
+    expect(() => Object.assign(store.state().orders[0]!, { price: 1 })).toThrow(TypeError);
+  });
+
   it("同じ状態を渡し直しただけなら通知しない", () => {
     const state = buildState();
     const store = manualStore(state);

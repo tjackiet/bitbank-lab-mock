@@ -58,6 +58,16 @@ export type SessionStoreOptions = {
   clockMode?: ClockMode;
 };
 
+/** state() の戻り値を直に書き換えると setState() を通らず stream に通知されないので、凍結して例外にする。 */
+function freezeState(state: PaperState): PaperState {
+  for (const o of state.orders) Object.freeze(o);
+  for (const t of state.trades) Object.freeze(t);
+  Object.freeze(state.orders);
+  Object.freeze(state.trades);
+  Object.freeze(state.balances);
+  return Object.freeze(state);
+}
+
 export class SessionStore {
   private _state: PaperState;
   private readonly fetchCandles: FetchCandles;
@@ -77,7 +87,7 @@ export class SessionStore {
   private resetCount = 0;
 
   constructor(state: PaperState, opts: SessionStoreOptions = {}) {
-    this._state = state;
+    this._state = freezeState(state);
     this.fetchCandles = opts.fetchCandles ?? defaultFetchCandles();
     this.path = opts.path === undefined ? defaultStatePath("default") : opts.path;
     this.feeRate = opts.feeRate ?? DEFAULT_TAKER_FEE_RATE;
@@ -121,7 +131,7 @@ export class SessionStore {
   /** 購読者の例外を外へ出さない。出すと発注が成立したまま 500 を返し、再送が二重注文になる。 */
   private setState(next: PaperState, kind: StateChange["kind"]): void {
     const prev = this._state;
-    this._state = next;
+    this._state = freezeState(next);
     if (prev === next) return;
     for (const listener of this.stateListeners) {
       try {
