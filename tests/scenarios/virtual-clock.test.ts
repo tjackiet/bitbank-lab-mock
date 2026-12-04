@@ -202,7 +202,7 @@ describe("仮想時計のシナリオ", () => {
     expect(placed.success).toBe(1);
     expect(placed.data.ordered_at).toBe(V0);
     expect(store.state().trades.map((t) => [t.price, t.executedAt])).toEqual([
-      [4_000_000, iso(V0)],
+      ["4000000", iso(V0)],
     ]);
     expect(store.candlesHealth().lastSuccessAt).toBe(iso(REAL));
   });

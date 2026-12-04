@@ -43,7 +43,7 @@ function recorder() {
 function placed(state: PaperState): PaperState {
   const r = placeOrder(
     state,
-    { pair: "btc_jpy", side: "buy", type: "limit", amount: 0.001, price: 5_000_000 },
+    { pair: "btc_jpy", side: "buy", type: "limit", amount: "0.001", price: "5000000" },
     T,
     undefined,
     0,
@@ -448,7 +448,7 @@ describe("PrivateStreamHub の保留・再送", () => {
     expect(hub.heldMessages().map((m) => m.frame)).toEqual(first);
 
     // 1 通だけの変化なら上限に収まるが、溢れた後は溜めない（途中だけ抜けた列を作らない）。
-    store.replace({ ...store.state(), balances: { ...store.state().balances, jpy: 1 } });
+    store.replace({ ...store.state(), balances: { ...store.state().balances, jpy: "1" } });
     expect(hub.holdStatus()).toMatchObject({ held: 2, dropped: 3 });
     expect(r.sent).toEqual([]);
     // 警告は溢れた最初の 1 回だけ。

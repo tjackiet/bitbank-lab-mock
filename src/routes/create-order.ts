@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
+import { decimalFromNumber } from "../engine/decimal.ts";
 import { isKnownPair, isOrderSuspendedPair } from "../engine/pairs.ts";
-import { fitsDigits, precisionOf } from "../engine/precision.ts";
+import { precisionOf, snapToDigits } from "../engine/precision.ts";
 import { activeOrders, pairAssets } from "../engine/state.ts";
 import { placeOrder, TransitionError, type TransitionErrorCode } from "../engine/transitions.ts";
 import { CreateOrderRequestSchema } from "../schemas/requests.ts";
@@ -57,16 +58,21 @@ export const createOrderRoutes: FastifyPluginAsync = async (fastify) => {
       const code = createOrderParamErrorCode(parsed.error.issues.map((i) => i.path[0]));
       return err(code ?? ErrorCode.INVALID_PARAMETER);
     }
-    const { pair, side, type, amount, price } = parsed.data;
+    const { pair, side, type } = parsed.data;
     // 文字種の検査（pairAssets）は、外向きの足取得 URL に .. や ? を入れないため。
     if (!pairAssets(pair) || !isKnownPair(pair)) return err(ErrorCode.INVALID_ASSET);
     // 発注停止は新規発注だけに効かせる。公式は取消の停止を別のフラグで定めるので、取消と照会には置かない。
     if (isOrderSuspendedPair(pair)) return err(ErrorCode.PAIR_ORDER_SUSPENDED);
 
+    // 桁から許容幅の内で外れた値（倍精度の誤差など）は、最も近い格子点へ寄せて使う。
     const digits = precisionOf(pair);
-    if (!fitsDigits(amount, digits.amountDigits)) return err(ErrorCode.INVALID_ORDER_AMOUNT);
-    if (type === "limit" && price !== undefined && !fitsDigits(price, digits.priceDigits)) {
-      return err(ErrorCode.INVALID_ORDER_PRICE);
+    const amount = snapToDigits(parsed.data.amount, digits.amountDigits);
+    if (amount === null) return err(ErrorCode.INVALID_ORDER_AMOUNT);
+    let price: string | undefined;
+    if (type === "limit" && parsed.data.price !== undefined) {
+      const snapped = snapToDigits(parsed.data.price, digits.priceDigits);
+      if (snapped === null) return err(ErrorCode.INVALID_ORDER_PRICE);
+      price = snapped;
     }
 
     const store = fastify.store;
@@ -76,8 +82,10 @@ export const createOrderRoutes: FastifyPluginAsync = async (fastify) => {
     await store.tick();
 
     if (type === "market") {
-      const fillPrice = await store.getLatestPrice(pair);
-      if (fillPrice === null) return err(ErrorCode.INTERNAL);
+      const close = await store.getLatestPrice(pair);
+      if (close === null) return err(ErrorCode.INTERNAL);
+      // 終値は倍精度なので、それを表す最短の 10 進で約定させる。
+      const fillPrice = decimalFromNumber(close);
       // 時刻は価格の取得を待った後に読む。待つ間に /_control/ が時計を進めると、記録済みの約定より前の時刻になる。
       const now = new Date(store.now()).toISOString();
       // 2 段目は getLatestPrice() の await より後に置き、ここから commit() まで await を挟まない。

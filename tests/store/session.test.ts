@@ -505,7 +505,11 @@ describe("SessionStore の仮想時計", () => {
       const path = join(dir, "state.json");
       const first = new SessionStore(buildState(), { path, fillMode: "manual" });
       await first.commit({ ...first.state(), lastTickAt: new Date(T0 + 7).toISOString() });
-      const second = await loadOrInitDefault(0, { path, fillMode: "manual", clockMode: "virtual" });
+      const second = await loadOrInitDefault("0", {
+        path,
+        fillMode: "manual",
+        clockMode: "virtual",
+      });
       expect(second.now()).toBe(T0 + 7);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -854,7 +858,7 @@ describe("SessionStore.persist", () => {
     }
 
     // 再起動を模して store を作り直す。
-    const reloaded = await loadOrInitDefault(1_000_000, { path, fillMode: "manual" });
+    const reloaded = await loadOrInitDefault("1000000", { path, fillMode: "manual" });
     const after = reloaded.state();
     expect(after).toEqual(before);
     expect(after.orders.map((o) => [o.id, o.status, o.executedAmount, o.executedNotional])).toEqual(
@@ -862,7 +866,7 @@ describe("SessionStore.persist", () => {
     );
     expect(after.trades).toEqual(before.trades);
     expect(after.orders[0]?.status).toBe("CANCELED_PARTIALLY_FILLED");
-    expect(after.orders[0]?.executedAmount).toBe(0.001);
+    expect(after.orders[0]?.executedAmount).toBe("0.001");
     expect(after.trades).toHaveLength(1);
   });
 });

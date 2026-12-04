@@ -66,13 +66,19 @@ curl -s "localhost:14000$P" -H "ACCESS-KEY: dummy" -H "ACCESS-REQUEST-TIME: $T" 
 
 状態ファイル（既定のファイル名は `state.json`）には、注文・約定・残高、ID の連番、時計の値をまとめて保存します。サーバは起動時にこのファイルを読み込み、前回の続きから再開します。場所は `BITBANK_MOCK_STATE_PATH`（既定は `~/.bitbank-mock/sessions/default/state.json`）です。
 
+### 形式と移行
+
+状態ファイルの形式は `version: 4` です。数量・価格・代金・手数料・残高は `"0.001"` のような 10 進の文字列で保存します（指数表記を使わず、小数 18 桁まで）。手で書くときは、これらを数値ではなく文字列で書いてください。
+
+古い形式（v1〜v3）の状態ファイルは、読み込むときに v4 へ移行します。v3 までは数量を数値で持っていたので、各値をそのフィールドの桁へ四捨五入します（[`fidelity.md`](fidelity.md) の「v3 からの移行」節）。読み込んだだけではファイルを書き換えず、次に状態が変わったときに v4 で書き出します。v4 になったファイルは以前の版のモックでは読めないので、以前の版でも使うなら先に控えを取ってください。
+
 ### 起動時の検査
 
 状態ファイルは起動時に検査します。次のどれかに当たると起動しません。自動修復も初期化もせず、ファイルはそのまま残します。
 
 - JSON が壊れている
 - スキーマに合わない
-- [`fidelity.md`](fidelity.md) の「状態の不変量（PaperState v3）」のうち、単一の状態から判定できるもの（不変量 1〜3・5・6）を破っている
+- [`fidelity.md`](fidelity.md) の「状態の不変量（PaperState v4）」のうち、単一の状態から判定できるもの（不変量 1〜3・5・6）を破っている
 - 不変量の前提を破っている（注文 ID か trade ID が重複している、次に振る番号が既存の ID 以下、発注量が正でない、注文か約定の数量・価格・代金が上限 `1e15` を超えている）
 
 エラーには、破れた不変量の番号と、その対象を特定する識別子が出ます（不変量 1〜3・5 は注文 ID、注文の無い trade は trade ID、不変量 6 は資産キー）。前提を破っているときは `paper state violates invariant preconditions: …` と出て、番号の代わりに前提の名前（`order-id` / `trade-id` / `order-seq` / `trade-seq` / `start-amount` / `quantity-limit`）が付きます。
@@ -81,7 +87,7 @@ curl -s "localhost:14000$P" -H "ACCESS-KEY: dummy" -H "ACCESS-REQUEST-TIME: $T" 
 Error: paper state violates invariants: 6 violation(s): 1: order 1 executedAmount=0.005 startAmount=0.001; 2: order 1 status=UNFILLED executedAmount=0.005; 5: order 1 trades=0 executedAmount=0.005; 5: order 1 tradeNotional=0 executedNotional=25000; 6: balance[jpy]=-500000 is negative; 6: locked[jpy]=-20024 exceeds balance=-500000
 ```
 
-v1 / v2 の状態ファイルを v3 へ移行した結果が不変量を破っている場合だけは、起動を止めずに warn を出します（`migrated paper state violates invariants: ...`）。
+古い形式から移行した状態ファイルは扱いが違います。v1 / v2 から移行した結果は、不変量か前提を破っていても起動を止めず、warn を出します（`migrated paper state violates invariants: ...` / `migrated paper state violates invariant preconditions: ...`）。v3 から移行した結果は、不変量を破っているときだけ warn を出して起動し、前提を破っていれば起動しません。移行した状態を v4 で書き出した後も、ファイルの `migratedFrom` に移行前の version が残り、次の起動も同じ扱いになります（warn は起動のたびに出ます）。`POST /_control/reset` で作り直すと `migratedFrom` は消え、以後は v4 の規則で検査します。
 
 ### 書き出しに失敗したとき
 

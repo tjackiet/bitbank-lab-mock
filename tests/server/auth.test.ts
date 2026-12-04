@@ -366,7 +366,7 @@ describe("認証ヘッダの検証（HTTP）", () => {
   async function build(
     opts: { apiCredentials?: ApiCredentials | null; path?: string | null } = {},
   ): Promise<{ fastify: FastifyInstance; store: SessionStore }> {
-    const store = new SessionStore(opts.path ? freshState(10_000_000) : buildState(), {
+    const store = new SessionStore(opts.path ? freshState("10000000") : buildState(), {
       path: opts.path ?? null,
       fillMode: "manual",
       feeRate: 0,

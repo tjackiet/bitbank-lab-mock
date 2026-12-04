@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fillOrder, placeOrder } from "../../src/engine/transitions.ts";
 import { buildOrder, buildState } from "../engine/helpers.ts";
 import { setupBuildTestServer } from "./helpers.ts";
 
@@ -129,8 +130,8 @@ describe("GET /v1/user/assets", () => {
   });
 
   it("returns fixed-precision decimal strings without floating point dust", async () => {
-    // 0.001 BTC @ 15,000,000 の買い指値 6 本。手数料込みのロック額が
-    // 倍精度で 90108.00000000001 になり、残余に塵が出ていた条件。
+    // 0.001 BTC @ 15,000,000 の買い指値 6 本。手数料込みのロック額は倍精度で計算すると
+    // 90108.00000000001 になる値で、10 進で計算すればちょうど 90108。
     const state = buildState({
       balances: { jpy: 100_000 },
       orders: Array.from({ length: 6 }, (_, i) =>
@@ -184,8 +185,7 @@ describe("GET /v1/user/assets", () => {
   });
 
   it("keeps fixed-decimal form for balances whose scaled units exceed 2^53", async () => {
-    // /reset は有限・非負なら上限なく残高を受ける。桁を掛けた値を number で
-    // 持つと 1e21 で指数表記に落ち、"1.e+21" のような壊れた金額になっていた。
+    // 状態ファイルの残高には上限が無い。桁を掛けた値を number で持つと 1e21 で指数表記に落ちる。
     const state = buildState({ balances: { jpy: 1e17, btc: 12_345_678.9 } });
     const { fastify } = await build(state);
     const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
@@ -297,20 +297,13 @@ describe("残高の桁は切り捨て", () => {
     expect(await lockedJpy(101, 9.9009)).toBe("1001.1908");
   });
 
-  // **切り捨ては倍精度の塵に弱い。** 四捨五入なら吸収されていた塵が、切り捨てでは
-  // 表示桁を 1 つ下げる。`50 × 0.575 × 1.0012` は数学的に 28.7845 ちょうどだが
-  // 倍精度では 28.784499999999998 で、素朴に切り捨てると 28.7844 になる。
-  // `toMinimumUnits()` が塵（格子点の手前の、本物の端数より細かいずれ）を格子点へ戻すことを見る。
-  it("倍精度の塵で表示桁が 1 つ下がらない", async () => {
+  // `50 × 0.575 × 1.0012` は 28.7845 ちょうどだが、倍精度では 28.784499999999998 になり、
+  // 切り捨てると 28.7844 になる。10 進で計算するので表示桁が 1 つ下がらない。
+  it("倍精度なら格子点の手前に落ちる値でも表示桁が 1 つ下がらない", async () => {
     expect(await lockedJpy(50, 0.575)).toBe("28.7845");
   });
 
-  /**
-   * 改訂前の `toPrecision(15)` で寄せる方式が外れた 2 方向（`docs/fidelity.md` の「残高の桁」節）。
-   *
-   * - 正確な値が 15 桁を超える: `4999999 × 2.1667 × 1.0012 = 10846498.03069996`。有効桁を
-   *   15 桁へ削ると `10846498.0307000` に丸まり、切り捨てても `10846498.0307` になっていた
-   */
+  /** 正確な値が 15 桁を超える: `4999999 × 2.1667 × 1.0012 = 10846498.03069996`。 */
   it("正確な値が 15 桁を超えても切り上げない", async () => {
     expect(await lockedJpy(4_999_999, 2.1667)).toBe("10846498.0306");
   });
@@ -329,7 +322,7 @@ describe("残高の桁は切り捨て", () => {
 
 /**
  * ミューテーションテストで生き残った変異を殺すための検査（`src/routes/format.ts` の
- * `formatAsset()` / `assetAmounts()` / `toMinimumUnits()` / `formatUnits()`）。
+ * `formatAsset()` / `assetAmounts()` と、`src/engine/decimal.ts` の `formatUnitsOf()`）。
  *
  * どれも `docs/fidelity.md` に書いてある挙動で、テストが通っていなかった経路である。
  */
@@ -369,7 +362,6 @@ describe("資産の金額の端の値", () => {
       buildState({ balances: { jpy: -1.23456, btc: -5, xrp: -1.5e-8, eth: -1e21 } }),
     );
     const pick = (name: string) => assets.find((a) => a.asset === name);
-    // 指数表記（`-1e+21`）を桁合わせする側の経路でも符号を落とさない。
     expect(pick("eth")?.onhand_amount).toBe("-1000000000000000000000.00000000");
     expect(pick("jpy")?.onhand_amount).toBe("-1.2345");
     expect(pick("jpy")?.free_amount).toBe("-1.2345");
@@ -377,28 +369,8 @@ describe("資産の金額の端の値", () => {
     expect(pick("xrp")?.onhand_amount).toBe("-0.00000001");
   });
 
-  // 同じ節: 非有限な値（壊れた state）だけは丸めずそのまま出し、異常を隠さない。
-  it("非有限の残高・ロック額は丸めずにそのまま出す", async () => {
-    const assets = await assetsOf(
-      buildState({
-        balances: { jpy: 1000, btc: Number.POSITIVE_INFINITY },
-        // 価格が Infinity の買いはロック額が Infinity になる。
-        orders: [buildOrder({ id: "1", price: Number.POSITIVE_INFINITY, startAmount: 1 })],
-      }),
-    );
-    const jpy = assets.find((a) => a.asset === "jpy");
-    const btc = assets.find((a) => a.asset === "btc");
-    expect([jpy?.onhand_amount, jpy?.locked_amount, jpy?.free_amount]).toEqual([
-      "1000",
-      "Infinity",
-      "-Infinity",
-    ]);
-    expect([btc?.onhand_amount, btc?.free_amount]).toEqual(["Infinity", "Infinity"]);
-  });
-
-  // 同じ節: 倍精度の乗除を挟まないので、桁の多い残高でも指数表記に落ちず、整数部も削れない。
-  // `1e15` 以上の 16 桁の値（塵を落とす `toPrecision(15)` を当てると整数部が丸まる）と、
-  // `toString()` が指数表記（`1e+21`）になる値。
+  // 同じ節: 桁の多い残高でも指数表記に落ちず、整数部も削れない。
+  // `1e15` 以上の 16 桁の値と、倍精度の `toString()` なら指数表記（`1e+21`）になる値。
   it("16 桁の残高と、toString が指数表記になる残高も固定桁で正確に出す", async () => {
     const assets = await assetsOf(
       buildState({ balances: { jpy: 1_234_567_890_123_456, btc: 1e21 } }),
@@ -411,24 +383,32 @@ describe("資産の金額の端の値", () => {
 });
 
 /**
- * 改訂前の `toPrecision(15)` で寄せる方式が外れたもう 1 方向（`docs/fidelity.md` の「残高の桁」節）。
- * 塵を落とす幅が値の桁数で決まり途中の値の大きさを見ないので、`126.0936 − 56.0426 − 60.0510` の
- * 倍精度 `9.999999999999986` が `9.99999999` になっていた（売りを 2 回約定させた xrp の残高）。
+ * 売りの約定で減った残高。倍精度で引くと `126.0936 − 56.0426 − 60.0510` は `9.999999999999986`、
+ * `82.5987 − 78.1114` は `4.4872999999999905` になり、切り捨てると表示桁が 1 つ下がる。
  */
-describe("約定で減った残高の塵", () => {
+describe("約定で減った残高", () => {
   const build = setupBuildTestServer();
+  const NOW = "2026-01-01T00:00:00.000Z";
 
-  /**
-   * どちらも横断のプロパティテストが見つけた形（売りの約定で残高が減った xrp）。2 つ目は結果
-   * （4.4873）に比例する幅では拾えない——ずれは途中の値 82 の ulp の大きさを持つ。
-   */
   it.each([
-    { before: [126.0936, 56.0426, 60.051], float: 9.999999999999986, want: "10.00000000" },
-    { before: [82.5987, 78.1114], float: 4.4872999999999905, want: "4.48730000" },
-  ])("約定で積み上がった残高の塵で表示桁が 1 つ下がらない（$want）", async (c) => {
-    const xrp = c.before.slice(1).reduce((acc, x) => acc - x, c.before[0] as number);
-    expect(xrp).toBe(c.float);
-    const { fastify } = await build(buildState({ balances: { jpy: 0, xrp } }));
+    { start: "126.0936", sells: ["56.0426", "60.051"], want: "10.00000000" },
+    { start: "82.5987", sells: ["78.1114"], want: "4.48730000" },
+  ])("売りを約定させた後の残高は正確に $want", async (c) => {
+    let state = buildState({ balances: { jpy: 0, xrp: c.start } });
+    for (const amount of c.sells) {
+      const placed = placeOrder(
+        state,
+        { pair: "xrp_jpy", side: "sell", type: "limit", amount, price: "50" },
+        NOW,
+        undefined,
+        0,
+      );
+      if (!placed.success) throw new Error(placed.error);
+      const filled = fillOrder(placed.data.state, placed.data.order.id, "50", amount, NOW, 0);
+      if (!filled.success) throw new Error(filled.error);
+      state = filled.data.state;
+    }
+    const { fastify } = await build(state);
     const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
     const body = res.json() as {
       data: { assets: Array<{ asset: string; onhand_amount: string }> };
@@ -438,12 +418,9 @@ describe("約定で減った残高の塵", () => {
 });
 
 /**
- * 桁の格子のわずか手前の価格・数量で出した指値のロック額（`docs/fidelity.md` の「残高の桁」節の
- * 限界）。桁検査は格子点からのずれを `1e-8` と値の `2^-50` 倍の大きい方未満まで許すので、
- * `49.999999999` 円は 0 桁の価格として、`0.5749999999991` BTC は 4 桁の数量として通る。
- * ロック額の正確な値（`28.78449999942…` / `28.78449999995…`）は jpy の塵の幅（`5e-9`）の内側で
- * 格子点の手前にあるので、切り捨てではなく `28.7845` を出す（50 円・0.575 BTC と同じ表示）。
- * **記録した挙動**で、正しい切り捨て（`28.7844`）にするには整数の最小単位への移行が要る。
+ * 桁の格子のわずか手前の価格・数量で出した指値のロック額（`docs/fidelity.md` の「数量・価格の精度」節）。
+ * 桁の検査は格子点からのずれを `1e-8` と値の `2^-50` 倍の大きい方未満まで許し、通した値を格子点へ寄せる。
+ * `49.999999999` 円は 50 円、`0.5749999999991` BTC は 0.575 BTC の注文になり、ロック額も同じになる。
  */
 describe("格子のわずか手前の価格・数量で出した指値のロック額", () => {
   const build = setupBuildTestServer();
@@ -472,19 +449,16 @@ describe("格子のわずか手前の価格・数量で出した指値のロッ�
 });
 
 /**
- * ロック額の丸めの 2 つの規則（「合計を切り捨てる」と「手数料を切り捨ててから足す」）が分かれる値で、
- * モックがどちらを返すか（`docs/fidelity.md` の「残高の桁」節）。分かれるのは `price × amount` と
- * 手数料の 4 桁より下の端数の和が `0.0001` 以上になるときだけで、モックでは桁検査が許すずれ
- * （ここでは価格の `9e-9`）で `price × amount` が格子から外れると起き得る（外れれば必ず分かれる
- * わけではない）。
- * `50.000000009 × 10000.0002 = 500000.0100900000018` は合計の切り捨てなら `500600.0101`、
- * 手数料を先に切り捨てると `500600.0100`。
+ * ロック額の丸めの 2 つの規則（「合計を切り捨てる」と「手数料を切り捨ててから足す」）
+ * （`docs/fidelity.md` の「残高の桁」節）。分かれるのは `price × amount` が表示桁より細かい端数を
+ * 持つときだけで、指値の価格と数量は格子点へ寄せるので分かれない。`50.000000009` 円は 50 円の
+ * 注文になり、`50 × 10000.0002 × 1.0012 = 500600.010012` をどちらの規則でも `500600.0100` と返す。
  */
-describe("ロック額の丸めの 2 つの規則が分かれる値", () => {
+describe("ロック額の丸めの 2 つの規則", () => {
   const build = setupBuildTestServer();
 
-  it("合計を切り捨てた 500600.0101 を返す", async () => {
-    const { fastify } = await build(buildState({ balances: { jpy: 1_000_000 } }));
+  it("格子点へ寄せた価格で計算した 500600.0100 を返す", async () => {
+    const { fastify, store } = await build(buildState({ balances: { jpy: 1_000_000 } }));
     const order = await fastify.inject({
       method: "POST",
       url: "/v1/user/spot/order",
@@ -497,10 +471,11 @@ describe("ロック額の丸めの 2 つの規則が分かれる値", () => {
       },
     });
     expect((order.json() as { success: number }).success).toBe(1);
+    expect(store.state().orders[0]?.price).toBe("50");
     const res = await fastify.inject({ method: "GET", url: "/v1/user/assets" });
     const body = res.json() as {
       data: { assets: Array<{ asset: string; locked_amount: string }> };
     };
-    expect(body.data.assets.find((a) => a.asset === "jpy")?.locked_amount).toBe("500600.0101");
+    expect(body.data.assets.find((a) => a.asset === "jpy")?.locked_amount).toBe("500600.0100");
   });
 });

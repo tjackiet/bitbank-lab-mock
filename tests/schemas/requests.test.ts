@@ -94,13 +94,13 @@ describe("クエリの数値（queryNum / queryCount）", () => {
 });
 
 /**
- * 本文側の数値（`bodyNumber`）はクエリ側と規則が違う。
+ * 本文側の数値（`bodyDecimal`）はクエリ側と規則が違う。
  *
  * **空文字をここで落としていない**のは、欠落と空文字を `isMissing()` が先に `3000x` で
  * 拾うので、ここへ来ないためである（`src/schemas/requests.ts` の `queryNum` の項）。
  * 規則が違うこと自体を固定しておかないと、片方に寄せる変更が黙って通る。
  */
-describe("本文の数値（bodyNumber）", () => {
+describe("本文の数値（bodyDecimal）", () => {
   const base = { pair: "btc_jpy", side: "buy", type: "limit" } as const;
 
   it("数値でも文字列でも受ける", () => {
@@ -166,11 +166,22 @@ describe("本文の数値（bodyNumber）", () => {
     ["正の符号", "+0.25", 0.25],
     ["前後の空白", " 0.25\n", 0.25],
   ])("10 進表記の文字列は受ける: %s", (_label, v, expected) => {
+    // 倍精度を通さないよう、値は 10 進の表記のまま（前後の空白だけ除いて）渡す。
     const r = CreateOrderRequestSchema.safeParse({ ...base, amount: v, price: v });
     expect(r.success).toBe(true);
     if (r.success) {
-      expect(r.data.amount).toBe(expected);
-      expect(r.data.price).toBe(expected);
+      expect(r.data.amount).toBe(v.trim());
+      expect(r.data.price).toBe(v.trim());
+      expect(Number(r.data.amount)).toBe(expected);
+    }
+  });
+
+  it("数値は最短の 10 進の表記にして渡す", () => {
+    const r = CreateOrderRequestSchema.safeParse({ ...base, amount: 0.1 + 0.2, price: 5_000_000 });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.amount).toBe("0.30000000000000004");
+      expect(r.data.price).toBe("5000000");
     }
   });
 

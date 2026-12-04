@@ -82,7 +82,7 @@ const TEST_WITHOUT_SRC: Record<string, string> = {
     "（assets・order・orders_info・active_orders・trade_history）が `/_control/state` と、" +
     "口どうしと、`docs/fidelity.md` の桁・丸めの約束と食い違わないことを横断して見る",
   "scenarios/numeric-precision.test.ts":
-    "結合シナリオ（プロパティテスト）。倍精度のずれが応答の文字列に出ないことを、部分約定の" +
+    "結合シナリオ（プロパティテスト）。応答の文字列が正確な 10 進の値と一致することを、部分約定の" +
     "積み上げ・大きな数量・桁の境界・残高の切り捨てで、発注から取得までを通して見る",
   "scenarios/example-script.test.ts":
     "`examples/scenario-basic.sh` を実プロセスのサーバへ流す。見る対象が src ではなく" +

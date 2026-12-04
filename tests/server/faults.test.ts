@@ -366,7 +366,7 @@ describe("REST の障害注入", () => {
   async function buildDegraded(): Promise<Built> {
     const path = join(dir, "degraded", "state.json");
     await mkdir(path, { recursive: true });
-    const built = await build({ path, state: freshState(10_000_000) });
+    const built = await build({ path, state: freshState("10000000") });
     await built.store.persist();
     expect(built.store.isDegraded()).toBe(true);
     return built;
@@ -515,7 +515,7 @@ describe("FaultInjector", () => {
     expect(faults.cancel(1)).toBeNull();
     expect(faults.list().map((f) => f.id)).toEqual([2]);
 
-    await store.reset(freshState(10_000_000));
+    await store.reset(freshState("10000000"));
     expect(faults.list()).toEqual([]);
     const again = faults.register({ ...target, kind: "rate_limit" });
     expect(again.success && again.data.id).toBe(3);
@@ -531,7 +531,7 @@ describe("FaultInjector", () => {
     faults.start();
     faults.stop();
     faults.register({ ...target, kind: "rate_limit" });
-    await store.reset(freshState(10_000_000));
+    await store.reset(freshState("10000000"));
     expect(faults.list()).toHaveLength(1);
   });
 });
