@@ -254,9 +254,11 @@ function migrateToV4(v3: PaperStateV3): PaperState {
 
 export function migrateToLatest(parsed: z.infer<typeof PaperStateAnySchema>): PaperState {
   if (parsed.version === 4) return parsed;
-  if (parsed.version === 3) return migrateToV4(parsed);
-  if (parsed.version === 1) return migrateToV4(migrateToV3(migrateToV2(parsed)));
-  return migrateToV4(migrateToV3(parsed));
+  const v3 =
+    parsed.version === 3
+      ? parsed
+      : migrateToV3(parsed.version === 1 ? migrateToV2(parsed) : parsed);
+  return { ...migrateToV4(v3), migratedFrom: parsed.version };
 }
 
 // 空文字は未設定として扱う（?? ではなく真偽で見て、src/server/config.ts の読み取りと揃える）。
@@ -274,7 +276,8 @@ export type LoadStateOptions = {
 
 /**
  * 前提の違反があれば、v3 以降のファイルは読み込まず、v1 / v2 から移行したものは warn して読み込む。
- * 不変量の違反は v4 だけ読み込まない。v3 からの移行は数量を丸めるので、丸めた分だけ等式がずれ得る。
+ * 不変量の違反は v4 で作った状態だけ読み込まない。v3 からの移行は数量を丸めるので、丸めた分だけ等式がずれ得る。
+ * 移行した状態を v4 で書き出したファイルは、migratedFrom が示す移行前の version の規則で検査する。
  */
 export async function loadState(
   path: string,
@@ -286,15 +289,15 @@ export async function loadState(
     if (!parsed.success) {
       return { success: false, error: `invalid paper state: ${parsed.error.message}` };
     }
-    const version = parsed.data.version;
     const feeRate = opts.feeRate ?? DEFAULT_TAKER_FEE_RATE;
     const state = migrateToLatest(parsed.data);
+    const origin = state.migratedFrom ?? 4;
     const logger = opts.logger ?? noopLogger;
 
     const preconditions = preconditionViolations(state);
     if (preconditions.length > 0) {
       const detail = `${preconditions.length} violation(s): ${preconditions.join("; ")}`;
-      if (version >= 3) {
+      if (origin >= 3) {
         return { success: false, error: `paper state violates invariant preconditions: ${detail}` };
       }
       // id に含まれる改行でログの行が分かれないよう、warn では JSON 文字列にして出す。
@@ -306,7 +309,7 @@ export async function loadState(
     const violations = invariantViolations(state, feeRate);
     if (violations.length > 0) {
       const detail = `${violations.length} violation(s): ${violations.join("; ")}`;
-      if (version === 4) {
+      if (origin === 4) {
         return { success: false, error: `paper state violates invariants: ${detail}` };
       }
       logger.warn(`migrated paper state violates invariants: ${JSON.stringify(detail)}`);

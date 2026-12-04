@@ -339,11 +339,28 @@ describe("読み込み時の不変量検査", () => {
     expect(warnings[0]).toContain("migrated paper state violates invariants");
     expect(warnings[0]).toContain("6: locked[btc]=0.002 exceeds balance=0.001");
 
-    // ただし移行後の v4 を書き戻すと、次の起動は v4 として fail-closed になる。
+    // 移行後の v4 を書き戻しても、移行前の v2 の規則で検査するので、次の起動も warn にとどまる。
+    expect(r.data.migratedFrom).toBe(2);
     expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
     const second = await loadState(path, { logger });
+    expect(second.success).toBe(true);
+    if (!second.success || !second.data) throw new Error("unreachable");
+    expect(second.data).toEqual(r.data);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[1]).toContain("6: locked[btc]=0.002 exceeds balance=0.001");
+  });
+
+  // migratedFrom の無い v4 は、v4 で作った状態として不変量の違反で起動しない。
+  it("migratedFrom を消した v4 は、不変量の違反で起動しない", async () => {
+    await writeFile(path, `${JSON.stringify(V2_OVERSOLD, null, 2)}\n`, "utf-8");
+    const r = await loadState(path);
+    if (!r.success || !r.data) throw new Error("unreachable");
+    const { migratedFrom: _, ...native } = r.data;
+    expect(await saveState(path, native)).toEqual({ success: true, data: true });
+    const second = await loadState(path);
     expect(second.success).toBe(false);
-    expect(warnings).toHaveLength(1);
+    if (second.success) throw new Error("unreachable");
+    expect(second.error).toContain("paper state violates invariants");
   });
 
   it("不変量を満たす v2 の移行では warn を出さない", async () => {
@@ -751,6 +768,58 @@ describe("v3 からの移行", () => {
     expect(warnings[0]).toContain("6: balance[jpy]=-500000 is negative");
   });
 
+  // v3 の不変量の検査は許容差を持つので、v3 では違反でなかった差が、丸めた後の正確な比較で違反になり得る。
+  // 移行後に一度書き出しただけで起動できなくならないよう、書き出した後も v3 の規則で読む。
+  it("丸めで生じた不変量の違反は、v4 で書き出した後も warn にとどまる", async () => {
+    const v3 = {
+      ...toV3(buildState()),
+      // ロック額 5006000 を 1.5e-8 下回る。v3 の許容差の内なので、v3 では違反でなかった。
+      balances: { jpy: 5_005_999.999999985, btc: 0 },
+      orders: [
+        {
+          ...V3_ORDER,
+          status: "UNFILLED",
+          price: 5_000_000,
+          startAmount: 1,
+          executedAmount: 0,
+          executedNotional: 0,
+        },
+      ],
+      trades: [],
+      nextOrderSeq: 2,
+      nextTradeSeq: 1,
+    };
+    await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
+
+    const { logger, warnings } = collectingLogger();
+    const r = await loadState(path, { logger });
+    if (!r.success || !r.data) throw new Error("移行に失敗した");
+    expect(r.data.migratedFrom).toBe(3);
+    expect(warnings).toEqual([
+      expect.stringContaining("6: locked[jpy]=5006000 exceeds balance=5005999.99999999"),
+    ]);
+
+    expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
+    const written = JSON.parse(await readFile(path, "utf-8"));
+    expect(written.version).toBe(4);
+    expect(written.migratedFrom).toBe(3);
+    const second = await loadState(path, { logger });
+    expect(second).toEqual({ success: true, data: r.data });
+    expect(warnings).toHaveLength(2);
+  });
+
+  it("v3 から移行した v4 でも、前提の違反では起動しない", async () => {
+    const duplicated = buildState({
+      orders: [buildOrder(), buildOrder({ status: "REJECTED" })],
+      migratedFrom: 3,
+    });
+    await writeFile(path, `${JSON.stringify(duplicated, null, 2)}\n`, "utf-8");
+    const r = await loadState(path);
+    expect(r.success).toBe(false);
+    if (r.success) throw new Error("unreachable");
+    expect(r.error).toContain("order-id: duplicate order id 1 (2 records)");
+  });
+
   it("前提の違反は読み込まない", async () => {
     const duplicated = buildState({ orders: [buildOrder(), buildOrder({ status: "REJECTED" })] });
     await writeFile(path, `${JSON.stringify(toV3(duplicated), null, 2)}\n`, "utf-8");
@@ -935,7 +1004,7 @@ describe("状態の移行", () => {
   });
 
   // id の重複以外の前提の破れは移行では直せない（数量を書き換えるのは変換ではなく修復）。
-  // 不変量と同じく warn で起動し、v4 として書き戻された後は fail-closed にかかる。
+  // 不変量と同じく warn で起動する。v4 として書き戻した後も、移行前の v2 の規則で warn にとどめる。
   it("移行の結果が前提を破るときは warn を出して起動する", async () => {
     const zeroAmount = {
       ...V2_STATE,
@@ -953,9 +1022,9 @@ describe("状態の移行", () => {
 
     expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
     const second = await loadState(path, { logger });
-    expect(second.success).toBe(false);
-    if (second.success) throw new Error("unreachable");
-    expect(second.error).toContain("start-amount: order 9 startAmount=0");
+    expect(second.success).toBe(true);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[1]).toContain("start-amount: order 9 startAmount=0");
   });
 
   it("v2 の openOrders と history が v4 の orders / trades になる", async () => {

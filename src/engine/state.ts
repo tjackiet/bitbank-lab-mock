@@ -87,6 +87,11 @@ export const PaperStateSchema = z.object({
   trades: z.array(TradeRecordSchema),
   nextOrderSeq: anyPositiveInteger,
   nextTradeSeq: anyPositiveInteger,
+  /**
+   * 古い形式から移行した状態の、移行前の version。書き出した後も残し、読み込みの検査をその version の規則で行う。
+   * 移行は数量を丸めるので不変量がずれ得る。v4 の規則で読むと、移行後に一度書き出しただけで起動できなくなる。
+   */
+  migratedFrom: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
 });
 
 export type OrderRecord = z.infer<typeof OrderRecordSchema>;

@@ -1484,6 +1484,18 @@ describe("/_control/ と、ブラウザから届くリクエスト", () => {
 });
 
 describe("POST /_control/reset の本文の形", () => {
+  // 作り直した状態は v4 で作ったものなので、移行前の version の規則で読む理由が無くなる。
+  it("移行の来歴（migratedFrom）を消す", async () => {
+    const { fastify, store } = await buildControl(buildState({ migratedFrom: 3 }));
+    try {
+      const res = await fastify.inject({ method: "POST", url: "/_control/reset" });
+      expect(res.statusCode).toBe(200);
+      expect(store.state()).not.toHaveProperty("migratedFrom");
+    } finally {
+      await fastify.close();
+    }
+  });
+
   it.each([
     ["text/plain の文字列", "text/plain", "reset=1"],
     ["JSON の配列", "application/json", "[]"],
