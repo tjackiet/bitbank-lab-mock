@@ -33,14 +33,10 @@ export function fitsDigits(n: number, digits: number): boolean {
   return Math.abs(scaled - Math.round(scaled)) < tolerance;
 }
 
-export function formatFixed(n: number, digits: number): string {
-  return n.toFixed(digits);
-}
-
 export function formatAmount(pair: string, n: number): string {
-  return formatFixed(n, precisionOf(pair).amountDigits);
+  return n.toFixed(precisionOf(pair).amountDigits);
 }
 
 export function formatPrice(pair: string, n: number): string {
-  return formatFixed(n, precisionOf(pair).priceDigits);
+  return n.toFixed(precisionOf(pair).priceDigits);
 }

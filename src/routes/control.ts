@@ -1,9 +1,16 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { type Candle, isValidCandle, isValidCandleTimestamp } from "../engine/candles.ts";
-import { runTick } from "../engine/match.ts";
+import { MAX_LOOKBACK_MS, ONE_MIN_MS, runTick } from "../engine/match.ts";
 import { fitsDigits, precisionOf } from "../engine/precision.ts";
-import { freshState, isActive, latestRecordMs, pairAssets, remainingOf } from "../engine/state.ts";
+import {
+  freshState,
+  isActive,
+  latestRecordMs,
+  PAIR_SEGMENT_RE,
+  pairAssets,
+  remainingOf,
+} from "../engine/state.ts";
 import { fillOrder, MAX_QUANTITY, rejectOrder } from "../engine/transitions.ts";
 import type { FaultInjector } from "../server/faults.ts";
 import { hasForeignOrigin, isLoopbackHost } from "../server/origin.ts";
@@ -21,15 +28,12 @@ function faultId(raw: unknown): number | null {
   return Number.isSafeInteger(id) ? id : null;
 }
 
-function isLoopback(ip: string | undefined): boolean {
+/** request.ip は trustProxy を有効にすると X-Forwarded-For を返すので、TCP の対向アドレスを読む。 */
+function isLoopbackPeer(request: FastifyRequest): boolean {
+  const ip = request.socket.remoteAddress;
   if (!ip) return false;
   const normalized = ip.replace(/^::ffff:/i, "");
-  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
-}
-
-/** request.ip は trustProxy を有効にすると X-Forwarded-For を返すので、TCP の対向アドレスを読む。 */
-function clientIp(request: FastifyRequest): string | undefined {
-  return request.socket.remoteAddress;
+  return normalized === "127.0.0.1" || normalized === "::1";
 }
 
 /** Node は同名ヘッダを ", " で繋ぐので、行数は生ヘッダで数えて 1 本のときだけ値を返す。 */
@@ -52,14 +56,8 @@ function tokenMatches(given: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-/** pairAssets（src/engine/state.ts）のペアのセグメントと同じ形にそろえている。 */
-const ASSET_KEY_RE = /^[a-z0-9]+$/;
-
-/** 24 時間は runTick の MAX_LOOKBACK_MS とそろえている。 */
-const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000;
-
-/** applyFill が約定時刻に足す 1 分（ONE_MIN_MS）とそろえている。 */
-const CANDLE_MS = 60_000;
+/** 時計を進められる幅。runTick が遡る幅と同じにする。 */
+const MAX_CLOCK_AHEAD_MS = MAX_LOOKBACK_MS;
 
 const ISO_DATETIME_WITH_OFFSET_RE =
   /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -89,7 +87,7 @@ type TickBounds = {
 /** 同じ実時刻の 2 本が別の窓に落ちるよう最低 60 秒進め、それで上限を越えるならクランプせず null を返す。 */
 function realTickBounds(lastMs: number, realNowMs: number): TickBounds | null {
   const maxMs = realNowMs + MAX_CLOCK_AHEAD_MS;
-  const nowMs = Number.isNaN(lastMs) ? realNowMs : Math.max(realNowMs, lastMs + CANDLE_MS);
+  const nowMs = Number.isNaN(lastMs) ? realNowMs : Math.max(realNowMs, lastMs + ONE_MIN_MS);
   if (nowMs > maxMs) return null;
   return {
     defaultTimestamp: nowMs,
@@ -104,8 +102,8 @@ function virtualTickBounds(virtualNowMs: number): TickBounds {
   return {
     defaultTimestamp: virtualNowMs,
     minTimestamp: virtualNowMs,
-    maxTimestamp: virtualNowMs + MAX_CLOCK_AHEAD_MS - CANDLE_MS,
-    clockAfter: (timestamp) => timestamp + CANDLE_MS,
+    maxTimestamp: virtualNowMs + MAX_CLOCK_AHEAD_MS - ONE_MIN_MS,
+    clockAfter: (timestamp) => timestamp + ONE_MIN_MS,
   };
 }
 
@@ -129,7 +127,7 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
   /** 同じ PC のブラウザで開いた外部のページも接続元はループバックになるので、Host と Origin も見る。 */
   fastify.addHook("onRequest", async (request, reply) => {
     if (
-      isLoopback(clientIp(request)) &&
+      isLoopbackPeer(request) &&
       isLoopbackHost(request.headers.host) &&
       !hasForeignOrigin(request)
     ) {
@@ -173,16 +171,11 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
     }
     let next = freshState(initialJpy);
     if (body.balances !== undefined) {
-      if (
-        body.balances === null ||
-        typeof body.balances !== "object" ||
-        Array.isArray(body.balances)
-      ) {
-        return reply.code(400).send({ error: "INVALID_BALANCES" });
-      }
+      const given = asRecord(body.balances);
+      if (!given) return reply.code(400).send({ error: "INVALID_BALANCES" });
       const balances: Record<string, number> = {};
-      for (const [asset, amount] of Object.entries(body.balances as Record<string, unknown>)) {
-        if (!ASSET_KEY_RE.test(asset)) {
+      for (const [asset, amount] of Object.entries(given)) {
+        if (!PAIR_SEGMENT_RE.test(asset)) {
           return reply.code(400).send({ error: "INVALID_BALANCES" });
         }
         if (
@@ -377,15 +370,12 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
         return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
       }
       if (r.error === "INVALID_PRICE") return reply.code(400).send({ error: "INVALID_PRICE" });
-      if (r.error === "ORDER_NOT_ACTIVE") {
-        return reply.code(409).send({ error: "ORDER_NOT_ACTIVE", status: order.status });
-      }
       return reply.code(400).send({ error: r.error });
     }
     await store.commit(r.data.state);
     return {
       order: formatOrder(r.data.order),
-      trade: r.data.trade ? formatTrade(r.data.trade) : null,
+      trade: formatTrade(r.data.trade),
     };
   });
 

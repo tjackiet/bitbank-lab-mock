@@ -9,15 +9,6 @@ import { asRecord, isMissing, isOrderIdArray, isOrderIdValue } from "./params.ts
 /** 上限は公式のパラメータ表にある cancel_orders だけ。orders_info に同じ検査を足さない。 */
 export const MAX_CANCEL_ORDER_IDS = 30;
 
-/** pair の失敗は欠落か不正値かをここでは決められないので、特定のコードにせず 20003 を返す。 */
-function cancelSchemaErrorCode(
-  paths: Array<PropertyKey | undefined>,
-  idField: "order_id" | "order_ids",
-  idCode: ErrorCodeValue,
-): ErrorCodeValue {
-  return paths.includes(idField) ? idCode : ErrorCode.INVALID_PARAMETER;
-}
-
 function terminalCancelCode(order: OrderRecord): ErrorCodeValue | null {
   if (order.status === "CANCELED_UNFILLED" || order.status === "CANCELED_PARTIALLY_FILLED") {
     return ErrorCode.ALREADY_CANCELED;
@@ -42,15 +33,8 @@ export const cancelOrderRoutes: FastifyPluginAsync = async (fastify) => {
       return err(ErrorCode.INVALID_ORDER_ID);
     }
     const parsed = CancelOrderRequestSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return err(
-        cancelSchemaErrorCode(
-          parsed.error.issues.map((i) => i.path[0]),
-          "order_id",
-          ErrorCode.INVALID_ORDER_ID,
-        ),
-      );
-    }
+    // id は上で検査済みなので、ここで落ちるのは pair だけ。欠落か不正値かを決められないので 20003 を返す。
+    if (!parsed.success) return err(ErrorCode.INVALID_PARAMETER);
     const store = fastify.store;
     await store.tick();
     const wantId = String(parsed.data.order_id);
@@ -77,15 +61,7 @@ export const cancelOrderRoutes: FastifyPluginAsync = async (fastify) => {
       return err(ErrorCode.INVALID_ORDER_ID_ARRAY);
     }
     const parsed = CancelOrdersRequestSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return err(
-        cancelSchemaErrorCode(
-          parsed.error.issues.map((i) => i.path[0]),
-          "order_ids",
-          ErrorCode.INVALID_ORDER_ID_ARRAY,
-        ),
-      );
-    }
+    if (!parsed.success) return err(ErrorCode.INVALID_PARAMETER);
     // 上限は tick() より前に見る。後ろに置くと、受け付けないときにも約定が進んで状態が変わる。
     if (parsed.data.order_ids.length > MAX_CANCEL_ORDER_IDS) {
       return err(ErrorCode.TOO_MANY_ORDERS);

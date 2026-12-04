@@ -3,7 +3,6 @@ import {
   availableOf,
   DEFAULT_TAKER_FEE_RATE,
   isActive,
-  isTerminal,
   type OrderRecord,
   type PaperState,
   pairAssets,
@@ -54,11 +53,13 @@ export type TransitionOk = {
   trade?: TradeRecord;
 };
 
-function ok(data: TransitionOk): TransitionResult {
+type FillResult = Result<TransitionOk & { trade: TradeRecord }, TransitionErrorCode>;
+
+function ok<T extends TransitionOk>(data: T): Result<T, TransitionErrorCode> {
   return { success: true, data };
 }
 
-function fail(error: TransitionErrorCode): TransitionResult {
+function fail(error: TransitionErrorCode): { success: false; error: TransitionErrorCode } {
   return { success: false, error };
 }
 
@@ -136,7 +137,7 @@ export function fillOrder(
   amount: number,
   at: string,
   feeRate: number = DEFAULT_TAKER_FEE_RATE,
-): TransitionResult {
+): FillResult {
   const current = state.orders.find((o) => o.id === orderId);
   if (!current) return fail(TransitionError.ORDER_NOT_FOUND);
   if (!isActive(current)) return fail(TransitionError.ORDER_NOT_ACTIVE);
@@ -217,7 +218,6 @@ export function fillOrder(
 export function cancelOrder(state: PaperState, orderId: string, at: string): TransitionResult {
   const current = state.orders.find((o) => o.id === orderId);
   if (!current) return fail(TransitionError.ORDER_NOT_FOUND);
-  if (isTerminal(current)) return fail(TransitionError.ORDER_NOT_ACTIVE);
   if (!isActive(current)) return fail(TransitionError.ORDER_NOT_ACTIVE);
 
   const order: OrderRecord = {

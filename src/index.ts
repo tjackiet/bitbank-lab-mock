@@ -4,6 +4,7 @@ import {
   apiCredentials,
   apiCredentialsConflict,
   clockMode,
+  controlToken,
   fillMode,
   isControlEnabled,
   listenHost,
@@ -115,7 +116,7 @@ async function main() {
     store,
     logger: true,
     controlEnabled: control,
-    controlToken: process.env.BITBANK_MOCK_CONTROL_TOKEN,
+    controlToken: controlToken(),
     apiCredentials: credentials,
   });
 

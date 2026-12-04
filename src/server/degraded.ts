@@ -63,7 +63,7 @@ export function assertRouteClassified(method: string, url: string): void {
   );
 }
 
-export const CONTROL_DEGRADED_BODY = { error: "PERSIST_DEGRADED" } as const;
+const CONTROL_DEGRADED_BODY = { error: "PERSIST_DEGRADED" } as const;
 
 export function degradedResponse(url: string): { statusCode: number; body: unknown } {
   if (url.startsWith("/_control/")) {

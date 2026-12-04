@@ -1,10 +1,11 @@
 import { STATUS_CODES } from "node:http";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { ErrorCode, err } from "../routes/envelope.ts";
+import { COMPAT_ROUTE_PREFIX, ErrorCode, err } from "../routes/envelope.ts";
+import { asRecord } from "../routes/params.ts";
 import type { SessionStore } from "../store/session.ts";
 import { routeKey } from "./degraded.ts";
 
-export const FAULT_KINDS = [
+const FAULT_KINDS = [
   "rate_limit",
   "server_error",
   "no_response",
@@ -12,9 +13,7 @@ export const FAULT_KINDS = [
 ] as const;
 export type FaultKind = (typeof FAULT_KINDS)[number];
 
-export const DEFAULT_SERVER_ERROR_STATUS = 500;
-
-const TARGET_PREFIX = "/v1/user/";
+const DEFAULT_SERVER_ERROR_STATUS = 500;
 
 /** これ以外のキーは受け付けない。打ち間違いを既定値で黙って通さないため。 */
 const SPEC_KEYS = new Set(["method", "path", "kind", "count", "status"]);
@@ -58,7 +57,9 @@ function isFaultKind(x: unknown): x is FaultKind {
 
 function view(r: Registration): FaultView {
   const { id, method, path, fired, count, remaining } = r;
-  const status = "status" in fired ? fired.status : fired.kind === "rate_limit" ? 429 : null;
+  let status: number | null = null;
+  if ("status" in fired) status = fired.status;
+  else if (fired.kind === "rate_limit") status = 429;
   return { id, method, path, kind: fired.kind, status, count, remaining, hits: count - remaining };
 }
 
@@ -76,7 +77,7 @@ export class FaultInjector {
   constructor(private readonly store: SessionStore) {}
 
   addRoute(method: string, url: string): void {
-    if (url.startsWith(TARGET_PREFIX)) this.targets.add(routeKey(method, url));
+    if (url.startsWith(COMPAT_ROUTE_PREFIX)) this.targets.add(routeKey(method, url));
   }
 
   targetKeys(): string[] {
@@ -96,10 +97,8 @@ export class FaultInjector {
   }
 
   register(body: unknown): RegisterResult {
-    if (typeof body !== "object" || body === null || Array.isArray(body)) {
-      return { success: false, error: "INVALID_FAULT" };
-    }
-    const spec = body as Record<string, unknown>;
+    const spec = asRecord(body);
+    if (!spec) return { success: false, error: "INVALID_FAULT" };
     if (Object.keys(spec).some((k) => !SPEC_KEYS.has(k))) {
       return { success: false, error: "INVALID_FAULT" };
     }

@@ -117,7 +117,7 @@ export function remainingOf(o: OrderRecord): number {
 }
 
 /** 外向き URL のパスに入るので記号は通さない。数字は公式のペアに無いが、将来のペアに備えて許す。 */
-const PAIR_SEGMENT_RE = /^[a-z0-9]+$/;
+export const PAIR_SEGMENT_RE = /^[a-z0-9]+$/;
 
 export function pairAssets(pair: string): [string, string] | null {
   const parts = pair.split("_");

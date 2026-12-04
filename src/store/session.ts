@@ -209,6 +209,7 @@ export class SessionStore {
         `tick: lastTickAt ${JSON.stringify(tickFrom)} is ahead of now ` +
           `${JSON.stringify(new Date(nowMs).toISOString())}; skipping candle fetch`,
       );
+      for (const pair of pairs) result.set(pair, []);
     }
     // 取得を待つ間に他の tick や /_control/ が進めた lastTickAt と updatedAt を、遅れて終わった tick で戻さない。
     const keepNewerClock = (next: PaperState): PaperState => {
@@ -224,11 +225,7 @@ export class SessionStore {
       return { ...next, lastTickAt, updatedAt };
     };
     let totalFilled = 0;
-    for (const pair of pairs) {
-      if (clockAhead) {
-        result.set(pair, []);
-        continue;
-      }
+    for (const pair of clockAhead ? [] : pairs) {
       // 状態ファイル由来のペアは文字種が未検証で、不正なものは runTick ごと失敗させるので飛ばす。
       if (!pairAssets(pair)) {
         this.logger.warn(`tick: skipping malformed pair ${JSON.stringify(pair)}`);
