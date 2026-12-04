@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fillOrder } from "../../src/engine/transitions.ts";
 import { MAX_CANCEL_ORDER_IDS } from "../../src/routes/cancel-order.ts";
-import { buildOrder, buildState, candle } from "../engine/helpers.ts";
+import { buildOrder, buildState, candle, dec } from "../engine/helpers.ts";
 import { setupBuildTestServer } from "./helpers.ts";
 import {
   IMPLEMENTED_ORDER_TYPES,
@@ -332,7 +332,7 @@ describe("POST /v1/user/spot/orders_info", () => {
  *
  * **期待値は手で書く。** 以前はここで `formatAveragePrice()` / `formatOrder()` を呼んで期待値を
  * 作っていたので、整形関数の丸めがずれても期待値が一緒にずれて通ってしまった。いまは状態を
- * `fillOrder()` で作り（入力側。約定の積み上げは実装どおりの倍精度で起きる）、
+ * `fillOrder()` で作り（入力側。約定の積み上げは実装どおり正確な 10 進で起きる）、
  * `GET /v1/user/spot/order` の応答を手で計算した文字列と比べる。
  */
 describe("average_price rounding", () => {
@@ -345,7 +345,7 @@ describe("average_price rounding", () => {
       orders: [buildOrder({ id: "1", startAmount: 1, price: limit })],
     });
     fills.forEach(([price, amount], i) => {
-      const r = fillOrder(state, "1", price, amount, `2026-01-01T00:0${i + 1}:00.000Z`);
+      const r = fillOrder(state, "1", dec(price), dec(amount), `2026-01-01T00:0${i + 1}:00.000Z`);
       if (!r.success) throw new Error(r.error);
       state = r.data.state;
     });
@@ -407,7 +407,6 @@ describe("average_price rounding", () => {
   /**
    * ちょうど半分を倍精度の割り算に任せない（同じ節）。`0.0023` を 1000 円と 1001 円で 1 本ずつ
    * 約定させると、10 進の平均は `1000.5` だが倍精度の割り算は `1000.4999999999999` になる。
-   * 改訂前は `toFixed` に任せており `"1000"` を返していた。
    */
   it.each([
     {

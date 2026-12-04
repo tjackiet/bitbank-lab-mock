@@ -18,7 +18,7 @@ describe("placeOrder", () => {
   it("places a limit order as UNFILLED without a trade", () => {
     const r = placeOrder(
       buildState(),
-      { pair: "btc_jpy", side: "buy", type: "limit", amount: 0.001, price: 5_000_000 },
+      { pair: "btc_jpy", side: "buy", type: "limit", amount: "0.001", price: "5000000" },
       NOW,
       undefined,
       0,
@@ -36,25 +36,26 @@ describe("placeOrder", () => {
   it("fills a market order immediately", () => {
     const r = placeOrder(
       buildState({ balances: { jpy: 10_000_000 } }),
-      { pair: "btc_jpy", side: "buy", type: "market", amount: 0.001 },
+      { pair: "btc_jpy", side: "buy", type: "market", amount: "0.001" },
       NOW,
-      5_000_000,
+      "5000000",
       0,
     );
     expect(r.success).toBe(true);
     if (!r.success) throw new Error("unreachable");
     expect(r.data.order.status).toBe("FULLY_FILLED");
-    expect(r.data.trade?.price).toBe(5_000_000);
+    expect(r.data.trade?.price).toBe("5000000");
     expect(r.data.trade?.tradeId).toBe("1");
     expect(r.data.state.trades).toHaveLength(1);
-    expect(r.data.state.balances.btc).toBeCloseTo(0.001, 10);
+    expect(r.data.state.balances.btc).toBe("0.001");
+    expect(r.data.state.balances.jpy).toBe("9995000");
     expect(invariantViolations(r.data.state, 0)).toEqual([]);
   });
 
   it("rejects market without a price", () => {
     const r = placeOrder(
       buildState(),
-      { pair: "btc_jpy", side: "buy", type: "market", amount: 0.001 },
+      { pair: "btc_jpy", side: "buy", type: "market", amount: "0.001" },
       NOW,
     );
     expect(r.success).toBe(false);
@@ -64,7 +65,7 @@ describe("placeOrder", () => {
   it("rejects a pair whose base and quote are the same", () => {
     const r = placeOrder(
       buildState(),
-      { pair: "jpy_jpy", side: "buy", type: "limit", amount: 1, price: 0.5 },
+      { pair: "jpy_jpy", side: "buy", type: "limit", amount: "1", price: "0.5" },
       NOW,
       undefined,
       0,
@@ -81,16 +82,14 @@ describe("placeOrder", () => {
    * **ちょうど買える残高で断られる**退行が素通りする。利用側が発注可能量を算出して
    * 枠を使い切る設計にしていると、そこで踏む。
    *
-   * `feeRate` に 0 を渡し、`price × amount` が倍精度で厳密に一致する値を選んでいる
-   * （`5,000,000 × 0.0625 = 312,500`。0.0625 は 2 進で厳密で、桁 4 にも収まる）。
-   * これで境界が 1 ulp ずれない。手数料を含めた側の境界は
-   * `tests/scenarios/basic.test.ts` が見ている。
+   * `feeRate` に 0 を渡し、境界を代金（`5,000,000 × 0.0625 = 312,500`）だけで決めている。
+   * 手数料を含めた側の境界は `tests/scenarios/basic.test.ts` が見ている。
    */
   it("買いは代金ちょうどの残高で通り、1 円足りなければ断る", () => {
     const placeWithJpy = (jpy: number) =>
       placeOrder(
         buildState({ balances: { jpy } }),
-        { pair: "btc_jpy", side: "buy", type: "limit", amount: 0.0625, price: 5_000_000 },
+        { pair: "btc_jpy", side: "buy", type: "limit", amount: "0.0625", price: "5000000" },
         NOW,
         undefined,
         0,
@@ -108,7 +107,7 @@ describe("placeOrder", () => {
     const placeWithBtc = (btc: number) =>
       placeOrder(
         buildState({ balances: { jpy: 0, btc } }),
-        { pair: "btc_jpy", side: "sell", type: "limit", amount: 0.0625, price: 5_000_000 },
+        { pair: "btc_jpy", side: "sell", type: "limit", amount: "0.0625", price: "5000000" },
         NOW,
         undefined,
         0,
@@ -124,7 +123,7 @@ describe("placeOrder", () => {
   it("rejects insufficient funds", () => {
     const r = placeOrder(
       buildState({ balances: { jpy: 100 } }),
-      { pair: "btc_jpy", side: "buy", type: "limit", amount: 0.001, price: 5_000_000 },
+      { pair: "btc_jpy", side: "buy", type: "limit", amount: "0.001", price: "5000000" },
       NOW,
     );
     expect(r.success).toBe(false);
@@ -145,16 +144,23 @@ describe("placeOrder", () => {
    * 書き出した state を読み戻せなくなる。
    */
   it.each([
-    ["数量 0", { amount: 0 }, TransitionError.INVALID_AMOUNT],
-    ["数量が負", { amount: -0.001 }, TransitionError.INVALID_AMOUNT],
-    ["指値 0", { price: 0 }, TransitionError.LIMIT_PRICE_REQUIRED],
-    ["指値が負", { price: -1 }, TransitionError.LIMIT_PRICE_REQUIRED],
+    ["数量 0", { amount: "0" }, TransitionError.INVALID_AMOUNT],
+    ["数量が負", { amount: "-0.001" }, TransitionError.INVALID_AMOUNT],
+    ["指値 0", { price: "0" }, TransitionError.LIMIT_PRICE_REQUIRED],
+    ["指値が負", { price: "-1" }, TransitionError.LIMIT_PRICE_REQUIRED],
   ])("placeOrder は %s を断り、状態を変えない", (_label, override, expected) => {
     const state = buildState({ balances: { jpy: 10_000_000 } });
     const before = JSON.stringify(state);
     const r = placeOrder(
       state,
-      { pair: "btc_jpy", side: "buy", type: "limit", amount: 0.001, price: 5_000_000, ...override },
+      {
+        pair: "btc_jpy",
+        side: "buy",
+        type: "limit",
+        amount: "0.001",
+        price: "5000000",
+        ...override,
+      },
       NOW,
     );
     expect(r.success).toBe(false);
@@ -167,9 +173,9 @@ describe("placeOrder", () => {
     // 同じコードに寄せてある——どちらも「使える価格が無い」なので分けていない。
     const r = placeOrder(
       buildState({ balances: { jpy: 10_000_000 } }),
-      { pair: "btc_jpy", side: "buy", type: "market", amount: 0.001 },
+      { pair: "btc_jpy", side: "buy", type: "market", amount: "0.001" },
       NOW,
-      0,
+      "0",
     );
     expect(r.success).toBe(false);
     if (!r.success) expect(r.error).toBe(TransitionError.MARKET_PRICE_REQUIRED);
@@ -178,15 +184,15 @@ describe("placeOrder", () => {
 
 describe("fillOrder", () => {
   it("partial fill moves status to PARTIALLY_FILLED and keeps average", () => {
-    const order = buildOrder({ startAmount: 1, price: 100 });
+    const order = buildOrder({ startAmount: "1", price: "100" });
     const state = buildState({ balances: { jpy: 10_000 }, orders: [order] });
-    const r = fillOrder(state, order.id, 100, 0.4, LATER, 0);
+    const r = fillOrder(state, order.id, "100", "0.4", LATER, 0);
     expect(r.success).toBe(true);
     if (!r.success) throw new Error("unreachable");
     expect(r.data.order.status).toBe("PARTIALLY_FILLED");
-    expect(r.data.order.executedAmount).toBeCloseTo(0.4, 10);
-    expect(remainingOf(r.data.order)).toBeCloseTo(0.6, 10);
-    expect(r.data.order.executedNotional / r.data.order.executedAmount).toBe(100);
+    expect(r.data.order.executedAmount).toBe("0.4");
+    expect(remainingOf(r.data.order)).toBe("0.6");
+    expect(r.data.order.executedNotional).toBe("40");
     expect(invariantViolations(r.data.state, 0)).toEqual([]);
   });
 
@@ -195,25 +201,29 @@ describe("fillOrder", () => {
   // 残高が "function Object() { [native code] }1" という文字列になっていた。
   // 拒否の経路（60001）だけでなく、約定が通る経路も固定しておく。
   it("credits a numeric balance when the base asset shadows Object.prototype", () => {
-    const order = buildOrder({ pair: "constructor_jpy", side: "buy", price: 100, startAmount: 1 });
+    const order = buildOrder({
+      pair: "constructor_jpy",
+      side: "buy",
+      price: "100",
+      startAmount: "1",
+    });
     const state = buildState({ balances: { jpy: 10_000 }, orders: [order] });
-    const r = fillOrder(state, order.id, 100, 1, LATER, 0);
+    const r = fillOrder(state, order.id, "100", "1", LATER, 0);
     expect(r.success).toBe(true);
     if (!r.success) throw new Error("unreachable");
     expect(r.data.order.status).toBe("FULLY_FILLED");
-    // 継承値を掴むと文字列連結になるので、型と値の両方を見る。
-    expect(typeof r.data.state.balances.constructor).toBe("number");
-    expect(r.data.state.balances.constructor).toBeCloseTo(1, 10);
-    expect(r.data.state.balances.jpy).toBeCloseTo(10_000 - 100, 10);
+    // 継承値を掴むと関数を残高として読むので、値を見る。
+    expect(r.data.state.balances.constructor).toBe("1");
+    expect(r.data.state.balances.jpy).toBe("9900");
     expect(invariantViolations(r.data.state, 0)).toEqual([]);
   });
 
   it("completing remaining amount yields FULLY_FILLED", () => {
     const order = buildOrder({
-      startAmount: 1,
-      price: 100,
-      executedAmount: 0.4,
-      executedNotional: 40,
+      startAmount: "1",
+      price: "100",
+      executedAmount: "0.4",
+      executedNotional: "40",
       status: "PARTIALLY_FILLED",
     });
     const state = buildState({
@@ -227,15 +237,15 @@ describe("fillOrder", () => {
           pair: "btc_jpy",
           side: "buy",
           type: "limit",
-          amount: 0.4,
-          price: 100,
-          feeQuote: 0,
+          amount: "0.4",
+          price: "100",
+          feeQuote: "0",
           makerTaker: "maker",
           executedAt: NOW,
         },
       ],
     });
-    const r = fillOrder(state, order.id, 100, 0.6, LATER, 0);
+    const r = fillOrder(state, order.id, "100", "0.6", LATER, 0);
     expect(r.success).toBe(true);
     if (!r.success) throw new Error("unreachable");
     expect(r.data.order.status).toBe("FULLY_FILLED");
@@ -255,16 +265,16 @@ describe("fillOrder", () => {
    * ので、非正の検査だけを通る形になっている。
    */
   it.each([
-    ["価格 0", 0],
-    ["価格が負", -1],
+    ["価格 0", "0"],
+    ["価格が負", "-1"],
   ])("fillOrder は %s を断り、状態を変えない", (_label, price) => {
     const state = buildState({
       balances: { jpy: 10_000_000 },
-      orders: [buildOrder({ id: "1", side: "buy", price: 5_000_000, startAmount: 0.001 })],
+      orders: [buildOrder({ id: "1", side: "buy", price: "5000000", startAmount: "0.001" })],
     });
     const before = JSON.stringify(state);
 
-    const r = fillOrder(state, "1", price, 0.001, LATER);
+    const r = fillOrder(state, "1", price, "0.001", LATER);
 
     expect(r.success).toBe(false);
     if (!r.success) expect(r.error).toBe(TransitionError.INVALID_PRICE);
@@ -272,44 +282,48 @@ describe("fillOrder", () => {
   });
 
   it("rejects a worse-than-limit fill price", () => {
-    const buy = buildOrder({ side: "buy", price: 100, startAmount: 1 });
-    const buyR = fillOrder(buildState({ orders: [buy] }), buy.id, 101, 1, LATER, 0);
+    const buy = buildOrder({ side: "buy", price: "100", startAmount: "1" });
+    const buyR = fillOrder(buildState({ orders: [buy] }), buy.id, "101", "1", LATER, 0);
     expect(buyR.success).toBe(false);
 
-    const sell = buildOrder({ id: "2", side: "sell", price: 100, startAmount: 1 });
-    const sellR = fillOrder(buildState({ orders: [sell] }), sell.id, 99, 1, LATER, 0);
+    const sell = buildOrder({ id: "2", side: "sell", price: "100", startAmount: "1" });
+    const sellR = fillOrder(buildState({ orders: [sell] }), sell.id, "99", "1", LATER, 0);
     expect(sellR.success).toBe(false);
   });
 
-  it("treats a one-ulp overshoot of remaining as a full fill", () => {
-    const order = buildOrder({
-      startAmount: 0.3,
-      price: 100,
-      executedAmount: 0,
-      executedNotional: 0,
-    });
+  it("0.1 を 2 回約定した 0.3 の注文は、残量ちょうどの 0.1 で全約定になる", () => {
+    const order = buildOrder({ startAmount: "0.3", price: "100" });
     let state = buildState({ balances: { jpy: 10_000 }, orders: [order] });
-    const first = fillOrder(state, order.id, 100, 0.1, NOW, 0);
-    expect(first.success).toBe(true);
-    if (!first.success) throw new Error("unreachable");
-    state = first.data.state;
-    const second = fillOrder(state, order.id, 100, 0.1, NOW, 0);
-    expect(second.success).toBe(true);
-    if (!second.success) throw new Error("unreachable");
-    state = second.data.state;
-    const rem = remainingOf(state.orders[0]!);
-    const r = fillOrder(state, order.id, 100, rem + 1e-16, LATER, 0);
-    expect(r.success).toBe(true);
-    if (!r.success) throw new Error("unreachable");
+    for (const at of [NOW, NOW]) {
+      const r = fillOrder(state, order.id, "100", "0.1", at, 0);
+      if (!r.success) throw new Error(r.error);
+      state = r.data.state;
+    }
+    expect(remainingOf(state.orders[0]!)).toBe("0.1");
+    const r = fillOrder(state, order.id, "100", "0.1", LATER, 0);
+    if (!r.success) throw new Error(r.error);
     expect(r.data.order.status).toBe("FULLY_FILLED");
-    expect(r.data.order.executedAmount).toBeCloseTo(0.3, 12);
+    expect(r.data.order.executedAmount).toBe("0.3");
+    expect(r.data.state.balances.btc).toBe("0.3");
+    expect(r.data.state.balances.jpy).toBe("9970");
     expect(invariantViolations(r.data.state, 0)).toEqual([]);
   });
 
+  it("残量をわずかでも超える数量は INVALID_AMOUNT で、状態を変えない", () => {
+    const order = buildOrder({ startAmount: "0.3", price: "100" });
+    const state = buildState({ balances: { jpy: 10_000 }, orders: [order] });
+    const before = JSON.stringify(state);
+    expect(fillOrder(state, order.id, "100", "0.300000000000000001", LATER, 0)).toEqual({
+      success: false,
+      error: TransitionError.INVALID_AMOUNT,
+    });
+    expect(JSON.stringify(state)).toBe(before);
+  });
+
   it("rejects amount above remaining and does not mutate", () => {
-    const order = buildOrder({ startAmount: 1, price: 100 });
+    const order = buildOrder({ startAmount: "1", price: "100" });
     const state = buildState({ orders: [order] });
-    const r = fillOrder(state, order.id, 100, 1.1, LATER, 0);
+    const r = fillOrder(state, order.id, "100", "1.1", LATER, 0);
     expect(r.success).toBe(false);
     if (!r.success) expect(r.error).toBe(TransitionError.INVALID_AMOUNT);
     expect(state.orders[0]?.status).toBe("UNFILLED");
@@ -317,62 +331,47 @@ describe("fillOrder", () => {
   });
 
   /**
-   * 注文の約定済み数量へ反映できない部分約定。発注数量 `1e15` の付近では倍精度の 1 ulp が
-   * `0.125` なので、それより小さい数量を `executedAmount` に足しても値が変わらないか、
-   * 隣の値へ飛ぶ。受け付けると、残量が減らないまま残高だけが動く。
+   * 発注数量 `1e15` の付近でも、最小単位の部分約定を約定済み数量へ反映する。
+   * 倍精度では 1 ulp が `0.125` になる大きさで、`0.0001` を足しても値が変わらなかった。
    */
-  describe("約定済み数量へ反映できない部分約定", () => {
-    /** `999999999999999.875`。`1e15` の 1 つ手前の倍精度の値（リテラルで書くと lint が桁落ちとみなす）。 */
-    const ALMOST_ALL = MAX_QUANTITY - 0.125;
+  describe("上限付近の注文の部分約定", () => {
+    const ALMOST_ALL = "999999999999999.875";
 
     /** 残高 `1e15` の btc を全部売る指値に `999999999999999.875` を約定させた状態。残量は `0.125`。 */
     function nearlyFilled() {
       const seed = buildState({ balances: { jpy: 0, btc: MAX_QUANTITY } });
       const placed = placeOrder(
         seed,
-        { pair: "btc_jpy", side: "sell", type: "limit", amount: MAX_QUANTITY, price: 1 },
+        { pair: "btc_jpy", side: "sell", type: "limit", amount: MAX_QUANTITY, price: "1" },
         NOW,
         undefined,
         0,
       );
       if (!placed.success) throw new Error(placed.error);
-      const filled = fillOrder(placed.data.state, "1", 1, ALMOST_ALL, LATER, 0);
+      const filled = fillOrder(placed.data.state, "1", "1", ALMOST_ALL, LATER, 0);
       if (!filled.success) throw new Error(filled.error);
-      expect(remainingOf(filled.data.order)).toBe(0.125);
-      expect(filled.data.state.balances.btc).toBe(0.125);
+      expect(remainingOf(filled.data.order)).toBe("0.125");
+      expect(filled.data.state.balances.btc).toBe("0.125");
       return filled.data.state;
     }
 
-    it("約定済み数量が変わらない数量は INVALID_AMOUNT で、状態を変えない", () => {
-      const state = nearlyFilled();
-      const snapshot = structuredClone(state);
-      // 改訂前は成功して、残量 0.125 のまま btc の残高だけが 0.1249 になっていた。
-      expect(fillOrder(state, "1", 1, 0.0001, LATER, 0)).toEqual({
-        success: false,
-        error: TransitionError.INVALID_AMOUNT,
-      });
-      expect(state).toEqual(snapshot);
-    });
-
-    it("約定済み数量が発注数量へ丸まる数量は INVALID_AMOUNT で、状態を変えない", () => {
-      const state = nearlyFilled();
-      const snapshot = structuredClone(state);
-      // 999999999999999.875 + 0.07 は 1e15 へ丸まる。受け付けると、残量 0 の注文が
-      // PARTIALLY_FILLED のまま残る（不変量 3）。
-      expect(ALMOST_ALL + 0.07).toBe(MAX_QUANTITY);
-      expect(fillOrder(state, "1", 1, 0.07, LATER, 0)).toEqual({
-        success: false,
-        error: TransitionError.INVALID_AMOUNT,
-      });
-      expect(state).toEqual(snapshot);
+    it("最小単位の約定で残量と残高がちょうど減る", () => {
+      const r = fillOrder(nearlyFilled(), "1", "1", "0.0001", LATER, 0);
+      if (!r.success) throw new Error(r.error);
+      expect(r.data.order.status).toBe("PARTIALLY_FILLED");
+      expect(r.data.order.executedAmount).toBe("999999999999999.8751");
+      expect(remainingOf(r.data.order)).toBe("0.1249");
+      expect(r.data.state.balances.btc).toBe("0.1249");
+      expect(r.data.state.balances.jpy).toBe("999999999999999.8751");
+      expect(invariantViolations(r.data.state, 0)).toEqual([]);
     });
 
     it("残量すべての約定は通り、残高は 0 になる", () => {
-      const state = nearlyFilled();
-      const r = fillOrder(state, "1", 1, 0.125, LATER, 0);
+      const r = fillOrder(nearlyFilled(), "1", "1", "0.125", LATER, 0);
       if (!r.success) throw new Error(r.error);
       expect(r.data.order.status).toBe("FULLY_FILLED");
-      expect(r.data.state.balances.btc).toBe(0);
+      expect(r.data.order.executedAmount).toBe(MAX_QUANTITY);
+      expect(r.data.state.balances.btc).toBe("0");
       expect(invariantViolations(r.data.state, 0)).toEqual([]);
     });
   });
@@ -380,12 +379,12 @@ describe("fillOrder", () => {
   it("rejects fill on a terminal order", () => {
     const order = buildOrder({
       status: "FULLY_FILLED",
-      startAmount: 1,
-      executedAmount: 1,
-      executedNotional: 100,
+      startAmount: "1",
+      executedAmount: "1",
+      executedNotional: "100",
     });
     const snapshot = structuredClone(order);
-    const r = fillOrder(buildState({ orders: [order] }), order.id, 100, 1, LATER, 0);
+    const r = fillOrder(buildState({ orders: [order] }), order.id, "100", "1", LATER, 0);
     expect(r.success).toBe(false);
     if (!r.success) expect(r.error).toBe(TransitionError.ORDER_NOT_ACTIVE);
     expect(order).toEqual(snapshot);
@@ -406,9 +405,9 @@ describe("cancelOrder / rejectOrder", () => {
   it("cancels PARTIALLY_FILLED → CANCELED_PARTIALLY_FILLED and keeps executed", () => {
     const order = buildOrder({
       status: "PARTIALLY_FILLED",
-      startAmount: 1,
-      executedAmount: 0.3,
-      executedNotional: 30,
+      startAmount: "1",
+      executedAmount: "0.3",
+      executedNotional: "30",
     });
     const state = buildState({
       orders: [order],
@@ -419,9 +418,9 @@ describe("cancelOrder / rejectOrder", () => {
           pair: "btc_jpy",
           side: "buy",
           type: "limit",
-          amount: 0.3,
-          price: 100,
-          feeQuote: 0,
+          amount: "0.3",
+          price: "100",
+          feeQuote: "0",
           makerTaker: "maker",
           executedAt: NOW,
         },
@@ -431,7 +430,7 @@ describe("cancelOrder / rejectOrder", () => {
     expect(r.success).toBe(true);
     if (!r.success) throw new Error("unreachable");
     expect(r.data.order.status).toBe("CANCELED_PARTIALLY_FILLED");
-    expect(r.data.order.executedAmount).toBe(0.3);
+    expect(r.data.order.executedAmount).toBe("0.3");
     expect(invariantViolations(r.data.state)).toEqual([]);
   });
 
@@ -449,9 +448,9 @@ describe("cancelOrder / rejectOrder", () => {
   it("refuses rejectOrder on a partially filled order", () => {
     const order = buildOrder({
       status: "PARTIALLY_FILLED",
-      startAmount: 1,
-      executedAmount: 0.3,
-      executedNotional: 30,
+      startAmount: "1",
+      executedAmount: "0.3",
+      executedNotional: "30",
     });
     const snapshot = structuredClone(order);
     const r = rejectOrder(buildState({ orders: [order] }), order.id, LATER);
@@ -484,7 +483,7 @@ describe("採番の飽和", () => {
     for (let i = 0; i < count; i += 1) {
       const r = placeOrder(
         state,
-        { pair: "btc_jpy", side: "sell", type: "limit", amount: 0.001, price: 6_000_000 },
+        { pair: "btc_jpy", side: "sell", type: "limit", amount: "0.001", price: "6000000" },
         NOW,
         undefined,
         0,
@@ -516,9 +515,9 @@ describe("採番の飽和", () => {
     const state = buildState({ nextOrderSeq: MAX + 1 });
     const r = placeOrder(
       state,
-      { pair: "btc_jpy", side: "buy", type: "market", amount: 0.001 },
+      { pair: "btc_jpy", side: "buy", type: "market", amount: "0.001" },
       NOW,
-      5_000_000,
+      "5000000",
       0,
     );
     expect(r.success).toBe(false);
@@ -533,7 +532,7 @@ describe("採番の飽和", () => {
       nextTradeSeq: MAX + 1,
     });
     const snapshot = structuredClone(state);
-    const r = fillOrder(state, "1", 5_000_000, 0.001, LATER, 0);
+    const r = fillOrder(state, "1", "5000000", "0.001", LATER, 0);
     expect(r.success).toBe(false);
     if (r.success) throw new Error("unreachable");
     expect(r.error).toBe(TransitionError.TRADE_SEQ_EXHAUSTED);
@@ -541,63 +540,64 @@ describe("採番の飽和", () => {
   });
 });
 
-/**
- * 数量・価格・代金の上限（`MAX_QUANTITY`）。上限が無いと、有限の入力から `Infinity` や
- * `NaN` ができる（数量 `1e200` × 価格 `1e200`）。
- */
+/** 数量・価格・代金の上限（`MAX_QUANTITY`）。 */
 describe("数量・価格・代金の上限", () => {
   const rich = () => buildState({ balances: { jpy: MAX_QUANTITY, btc: MAX_QUANTITY } });
-  const limit = (amount: number, price: number, side: "buy" | "sell" = "sell") =>
+  const OVER = "1000000000000000.0001";
+  const limit = (amount: string, price: string, side: "buy" | "sell" = "sell") =>
     placeOrder(rich(), { pair: "btc_jpy", side, type: "limit", amount, price }, NOW, undefined, 0);
 
   it("上限ちょうどの数量・価格・代金は受け付ける", () => {
-    expect(limit(MAX_QUANTITY, 1).success).toBe(true);
-    expect(limit(1, MAX_QUANTITY).success).toBe(true);
-    expect(limit(1e7, 1e8).success).toBe(true);
+    expect(limit(MAX_QUANTITY, "1").success).toBe(true);
+    expect(limit("1", MAX_QUANTITY).success).toBe(true);
+    expect(limit("10000000", "100000000").success).toBe(true);
   });
 
   it("数量が上限を超える注文は INVALID_AMOUNT", () => {
-    expect(limit(MAX_QUANTITY * 2, 1)).toEqual({
+    expect(limit(OVER, "1")).toEqual({
       success: false,
       error: TransitionError.INVALID_AMOUNT,
     });
   });
 
   it("価格が上限を超える指値は LIMIT_PRICE_REQUIRED（発注のルートでは 40020）", () => {
-    expect(limit(0.0001, MAX_QUANTITY * 2)).toEqual({
+    expect(limit("0.0001", "1000000000000001")).toEqual({
       success: false,
       error: TransitionError.LIMIT_PRICE_REQUIRED,
     });
   });
 
   it("数量も価格も上限以下で、代金だけが上限を超える注文は INVALID_AMOUNT", () => {
-    expect(limit(1e8, 1e8)).toEqual({ success: false, error: TransitionError.INVALID_AMOUNT });
+    expect(limit("100000000", "10000000.0001")).toEqual({
+      success: false,
+      error: TransitionError.INVALID_AMOUNT,
+    });
   });
 
   it("成行は、約定に使う価格が上限を超えると MARKET_PRICE_REQUIRED", () => {
     const r = placeOrder(
       rich(),
-      { pair: "btc_jpy", side: "sell", type: "market", amount: 0.0001 },
+      { pair: "btc_jpy", side: "sell", type: "market", amount: "0.0001" },
       NOW,
-      MAX_QUANTITY * 2,
+      OVER,
       0,
     );
     expect(r).toEqual({ success: false, error: TransitionError.MARKET_PRICE_REQUIRED });
   });
 
   it("売りを注文価格より高く約定させて代金が上限を超えるときは INVALID_PRICE で、状態を変えない", () => {
-    const order = buildOrder({ side: "sell", price: 1, startAmount: 1e8 });
+    const order = buildOrder({ side: "sell", price: "1", startAmount: "100000000" });
     const state = buildState({ balances: { jpy: 0, btc: 1e8 }, orders: [order] });
-    expect(fillOrder(state, order.id, MAX_QUANTITY * 2, 1e8, LATER, 0)).toEqual({
+    expect(fillOrder(state, order.id, "1000000000000001", "100000000", LATER, 0)).toEqual({
       success: false,
       error: TransitionError.INVALID_PRICE,
     });
-    expect(fillOrder(state, order.id, 1e8, 1e8, LATER, 0)).toEqual({
+    expect(fillOrder(state, order.id, "100000000", "100000000", LATER, 0)).toEqual({
       success: false,
       error: TransitionError.INVALID_PRICE,
     });
     // 代金が上限ちょうどなら約定する。
-    const ok = fillOrder(state, order.id, 1e7, 1e8, LATER, 0);
+    const ok = fillOrder(state, order.id, "10000000", "100000000", LATER, 0);
     expect(ok.success).toBe(true);
     if (!ok.success) throw new Error("unreachable");
     expect(ok.data.state.balances.jpy).toBe(MAX_QUANTITY);

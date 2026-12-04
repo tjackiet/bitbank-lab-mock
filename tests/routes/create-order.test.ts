@@ -101,7 +101,7 @@ describe("POST /v1/user/spot/order", () => {
     expect(body.data.status).toBe("FULLY_FILLED");
     expect(body.data.price).toBeUndefined();
     expect(Number(body.data.average_price)).toBe(5_000_000);
-    expect(store.state().balances.btc).toBe(0.001);
+    expect(store.state().balances.btc).toBe("0.001");
     expect(store.state().trades).toHaveLength(1);
   });
 
@@ -383,7 +383,7 @@ describe("POST /v1/user/spot/order", () => {
    *
    * **`price` を守っているのは `placeOrder` の `refPrice <= 0` 1 行だけである。**
    * `src/schemas/requests.ts` は `amount` に `refine((n) => n > 0)` を持つのに
-   * `price` には持たないので（`price: bodyNumber.optional()`）、0 はスキーマを素通りする。
+   * `price` には持たないので（`price: bodyDecimal.optional()`）、0 はスキーマを素通りする。
    * その 1 行を `< 0` に変えると**価格 0 の注文が `success: 1` で通り、ロック額も 0 になる**
    * ——それでも 458 件が 1 件も落ちなかった（隔離コピーで実測）。
    *
@@ -527,6 +527,27 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
     expect(await post({ ...base, amount: "5e-13" })).toBe(40001);
     expect(await post({ ...base, amount: "0.00000000000005" })).toBe(40001);
     expect(await post({ ...base, price: "5e-9" })).toBe(40020);
+  });
+
+  // 許容幅の内で桁から外れた値（倍精度の誤差など）は、最も近い格子点へ寄せて注文に記録する。
+  it("桁から許容幅の内で外れた amount / price は、最も近い格子点へ寄せる", async () => {
+    const { fastify, store } = await build(buildState({ balances: { jpy: 10_000_000 } }));
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: {
+        pair: "btc_jpy",
+        amount: 0.1 + 0.2,
+        price: "49.999999999",
+        side: "buy",
+        type: "limit",
+      },
+    });
+    expect(res.json()).toMatchObject({
+      success: 1,
+      data: { start_amount: "0.3000", price: "50" },
+    });
+    expect(store.state().orders[0]).toMatchObject({ startAmount: "0.3", price: "50" });
   });
 
   it("成行に添えた price: null / 空文字は無視して約定させる", async () => {

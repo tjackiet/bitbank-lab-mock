@@ -1,6 +1,32 @@
 import type { Candle } from "../../src/engine/candles.ts";
+import { type Decimal, decimalFromNumber, normalizeDecimal } from "../../src/engine/decimal.ts";
 import type { OrderRecord, PaperState, TradeRecord } from "../../src/engine/state.ts";
 import { issuedSeqOf } from "../../src/engine/state.ts";
+
+/** テストでは数量を数値でも書けるようにする。数値は最短の 10 進（String(n)）として読む。 */
+export type Num = number | string;
+
+export function dec(n: Num): Decimal {
+  return typeof n === "number" ? decimalFromNumber(n) : normalizeDecimal(n);
+}
+
+type Loose<T, K extends keyof T> = Omit<Partial<T>, K> & {
+  [P in K]?: null extends T[P] ? Num | null : Num;
+};
+
+export type OrderInput = Loose<
+  OrderRecord,
+  "price" | "startAmount" | "executedAmount" | "executedNotional"
+>;
+export type TradeInput = Loose<TradeRecord, "amount" | "price" | "feeQuote">;
+export type StateInput = Omit<Partial<PaperState>, "initialJpy" | "balances"> & {
+  initialJpy?: Num;
+  balances?: Record<string, Num>;
+};
+
+function decOrNull(n: Num | null): Decimal | null {
+  return n === null ? null : dec(n);
+}
 
 /**
  * 既に居る id のどれとも重ならない採番の初期値（配り得る id の最大 + 1）。
@@ -22,55 +48,60 @@ function nextSeqFor(ids: string[]): number {
  * （`preconditionViolations()`）、`loadState()` が読めない状態を組んでしまうため。
  * 採番そのものを見るテストは今までどおり明示して上書きする。
  */
-export function buildState(overrides: Partial<PaperState> = {}): PaperState {
+export function buildState(overrides: StateInput = {}): PaperState {
+  const { initialJpy, balances, ...rest } = overrides;
   const orders = overrides.orders ?? [];
   const trades = overrides.trades ?? [];
   return {
-    version: 3,
+    version: 4,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    initialJpy: 10_000_000,
-    balances: { jpy: 10_000_000 },
+    initialJpy: dec(initialJpy ?? 10_000_000),
+    balances: Object.fromEntries(
+      Object.entries(balances ?? { jpy: 10_000_000 }).map(([k, v]) => [k, dec(v)]),
+    ),
     lastTickAt: "2026-01-01T00:00:00.000Z",
     orders: [],
     trades: [],
     nextOrderSeq: nextSeqFor(orders.map((o) => o.id)),
     nextTradeSeq: nextSeqFor(trades.map((t) => t.tradeId)),
-    ...overrides,
+    ...rest,
   };
 }
 
-export function buildOrder(overrides: Partial<OrderRecord> = {}): OrderRecord {
+export function buildOrder(overrides: OrderInput = {}): OrderRecord {
+  const { price, startAmount, executedAmount, executedNotional, ...rest } = overrides;
   return {
     id: "1",
     pair: "btc_jpy",
     side: "buy",
     type: "limit",
-    price: 5_000_000,
-    startAmount: 0.001,
-    executedAmount: 0,
-    executedNotional: 0,
-    status: "UNFILLED",
     orderedAt: "2026-01-01T00:00:00.000Z",
     canceledAt: null,
     updatedAt: "2026-01-01T00:00:00.000Z",
-    ...overrides,
+    status: "UNFILLED",
+    ...rest,
+    price: decOrNull(price === undefined ? 5_000_000 : price),
+    startAmount: dec(startAmount ?? 0.001),
+    executedAmount: dec(executedAmount ?? 0),
+    executedNotional: dec(executedNotional ?? 0),
   };
 }
 
-export function buildTrade(overrides: Partial<TradeRecord> = {}): TradeRecord {
+export function buildTrade(overrides: TradeInput = {}): TradeRecord {
+  const { amount, price, feeQuote, ...rest } = overrides;
   return {
     tradeId: "1",
     orderId: "1",
     pair: "btc_jpy",
     side: "buy",
     type: "limit",
-    amount: 0.001,
-    price: 5_000_000,
-    feeQuote: 6,
     makerTaker: "maker",
     executedAt: "2026-01-01T00:01:00.000Z",
-    ...overrides,
+    ...rest,
+    amount: dec(amount ?? 0.001),
+    price: dec(price ?? 5_000_000),
+    feeQuote: dec(feeQuote ?? 6),
   };
 }
 

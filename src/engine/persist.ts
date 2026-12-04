@@ -2,14 +2,16 @@ import { mkdir, open, readdir, readFile, rename, unlink } from "node:fs/promises
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
+import { decimalFromNumber, decimalPlaces, roundDecimal } from "./decimal.ts";
 import { invariantViolations, preconditionViolations } from "./invariants.ts";
+import { balanceDigitsOf, precisionOf } from "./precision.ts";
 import {
   DEFAULT_TAKER_FEE_RATE,
   issuedSeqOf,
-  type OrderRecord,
+  OrderRecordSchema,
   type PaperState,
   PaperStateSchema,
-  type TradeRecord,
+  TradeRecordSchema,
 } from "./state.ts";
 import { type Logger, noopLogger, type Result } from "./types.ts";
 
@@ -54,13 +56,37 @@ const PaperStateSchemaV2 = z.object({
   openOrders: z.array(OpenOrderSchemaV2),
 });
 
+/** v3 は数量を倍精度の数で持つ。数量以外のフィールドは v4 と同じ。 */
+const PaperStateSchemaV3 = PaperStateSchema.extend({
+  version: z.literal(3),
+  initialJpy: z.number(),
+  balances: z.record(z.string(), z.number()),
+  orders: z.array(
+    OrderRecordSchema.extend({
+      price: z.number().nullable(),
+      startAmount: z.number(),
+      executedAmount: z.number(),
+      executedNotional: z.number(),
+    }),
+  ),
+  trades: z.array(
+    TradeRecordSchema.extend({
+      amount: z.number(),
+      price: z.number(),
+      feeQuote: z.number(),
+    }),
+  ),
+});
+
 const PaperStateAnySchema = z.discriminatedUnion("version", [
   PaperStateSchemaV1,
   PaperStateSchemaV2,
+  PaperStateSchemaV3,
   PaperStateSchema,
 ]);
 
 type PaperStateV2 = z.infer<typeof PaperStateSchemaV2>;
+type PaperStateV3 = z.infer<typeof PaperStateSchemaV3>;
 
 function migrateToV2(parsed: z.infer<typeof PaperStateSchemaV1>): PaperStateV2 {
   return {
@@ -100,9 +126,9 @@ function makeOrderIdAssigner(v2: PaperStateV2): (id: string) => string {
   };
 }
 
-function migrateToV3(v2: PaperStateV2): PaperState {
-  const orders: OrderRecord[] = [];
-  const trades: TradeRecord[] = [];
+function migrateToV3(v2: PaperStateV2): PaperStateV3 {
+  const orders: PaperStateV3["orders"] = [];
+  const trades: PaperStateV3["trades"] = [];
   const assignOrderId = makeOrderIdAssigner(v2);
 
   // id を保つのは先に通した方なので、取消に使う openOrders を history より先に通す。
@@ -175,10 +201,59 @@ function migrateToV3(v2: PaperStateV2): PaperState {
   };
 }
 
-export function migrateToLatest(parsed: z.infer<typeof PaperStateAnySchema>): PaperState {
-  if (parsed.version === 3) return parsed;
-  if (parsed.version === 1) return migrateToV3(migrateToV2(parsed));
-  return migrateToV3(parsed);
+/**
+ * 倍精度の誤差を除くため、各数量をそのフィールドが持ちうる桁へ四捨五入する。成行の約定価格は足の終値なので丸めない。
+ * 代金は価格と数量の桁の和、手数料はさらに手数料率の桁を足した桁へ丸める。
+ */
+function migrateToV4(v3: PaperStateV3, feeRate: number): PaperState {
+  const feeDigits = decimalPlaces(decimalFromNumber(feeRate));
+  const round = (n: number, digits: number) => roundDecimal(decimalFromNumber(n), digits);
+  const notionalDigits = new Map<string, number>();
+  const trades = v3.trades.map((t) => {
+    const { amountDigits, priceDigits } = precisionOf(t.pair);
+    const price = t.type === "limit" ? round(t.price, priceDigits) : decimalFromNumber(t.price);
+    const digits = decimalPlaces(price) + amountDigits;
+    notionalDigits.set(t.orderId, Math.max(notionalDigits.get(t.orderId) ?? 0, digits));
+    return {
+      ...t,
+      amount: round(t.amount, amountDigits),
+      price,
+      feeQuote: round(t.feeQuote, digits + feeDigits),
+    };
+  });
+  const orders = v3.orders.map((o) => {
+    const { amountDigits, priceDigits } = precisionOf(o.pair);
+    return {
+      ...o,
+      price: o.price === null ? null : round(o.price, priceDigits),
+      startAmount: round(o.startAmount, amountDigits),
+      executedAmount: round(o.executedAmount, amountDigits),
+      executedNotional: round(
+        o.executedNotional,
+        notionalDigits.get(o.id) ?? priceDigits + amountDigits,
+      ),
+    };
+  });
+  return {
+    ...v3,
+    version: 4,
+    initialJpy: round(v3.initialJpy, balanceDigitsOf("jpy")),
+    balances: Object.fromEntries(
+      Object.entries(v3.balances).map(([asset, n]) => [asset, round(n, balanceDigitsOf(asset))]),
+    ),
+    orders,
+    trades,
+  };
+}
+
+export function migrateToLatest(
+  parsed: z.infer<typeof PaperStateAnySchema>,
+  feeRate: number = DEFAULT_TAKER_FEE_RATE,
+): PaperState {
+  if (parsed.version === 4) return parsed;
+  if (parsed.version === 3) return migrateToV4(parsed, feeRate);
+  if (parsed.version === 1) return migrateToV4(migrateToV3(migrateToV2(parsed)), feeRate);
+  return migrateToV4(migrateToV3(parsed), feeRate);
 }
 
 // 空文字は未設定として扱う（?? ではなく真偽で見て、src/server/config.ts の読み取りと揃える）。
@@ -194,7 +269,10 @@ export type LoadStateOptions = {
   logger?: Logger;
 };
 
-/** 違反があれば、もともと v3 のファイルは読み込まず、v1 / v2 から移行したものは warn して読み込む。 */
+/**
+ * 前提の違反があれば、v3 以降のファイルは読み込まず、v1 / v2 から移行したものは warn して読み込む。
+ * 不変量の違反は v4 だけ読み込まない。v3 からの移行は数量を丸めるので、丸めた分だけ等式がずれ得る。
+ */
 export async function loadState(
   path: string,
   opts: LoadStateOptions = {},
@@ -205,14 +283,15 @@ export async function loadState(
     if (!parsed.success) {
       return { success: false, error: `invalid paper state: ${parsed.error.message}` };
     }
-    const migrated = parsed.data.version !== 3;
-    const state = migrateToLatest(parsed.data);
+    const version = parsed.data.version;
+    const feeRate = opts.feeRate ?? DEFAULT_TAKER_FEE_RATE;
+    const state = migrateToLatest(parsed.data, feeRate);
     const logger = opts.logger ?? noopLogger;
 
     const preconditions = preconditionViolations(state);
     if (preconditions.length > 0) {
       const detail = `${preconditions.length} violation(s): ${preconditions.join("; ")}`;
-      if (!migrated) {
+      if (version >= 3) {
         return { success: false, error: `paper state violates invariant preconditions: ${detail}` };
       }
       // id に含まれる改行でログの行が分かれないよう、warn では JSON 文字列にして出す。
@@ -221,10 +300,10 @@ export async function loadState(
       );
     }
 
-    const violations = invariantViolations(state, opts.feeRate ?? DEFAULT_TAKER_FEE_RATE);
+    const violations = invariantViolations(state, feeRate);
     if (violations.length > 0) {
       const detail = `${violations.length} violation(s): ${violations.join("; ")}`;
-      if (!migrated) {
+      if (version === 4) {
         return { success: false, error: `paper state violates invariants: ${detail}` };
       }
       logger.warn(`migrated paper state violates invariants: ${JSON.stringify(detail)}`);

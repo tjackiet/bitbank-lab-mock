@@ -29,9 +29,9 @@ describe("applyFill", () => {
     const state = buildState({ balances: { jpy: 1_000_000 }, orders: [order] });
     const c = candle(T0, 100_000, 100_000, 100_000, 100_000);
     const r = fillOk(state, order.id, c, 0.001);
-    expect(r.state.balances.jpy).toBeCloseTo(1_000_000 - 100_000 - 100, 6);
-    expect(r.state.balances.btc).toBeCloseTo(1, 6);
-    expect(r.trade.feeQuote).toBeCloseTo(100, 6);
+    expect(r.state.balances.jpy).toBe("899900");
+    expect(r.state.balances.btc).toBe("1");
+    expect(r.trade.feeQuote).toBe("100");
     expect(activeOrders(r.state)).toHaveLength(0);
     expect(r.state.trades).toHaveLength(1);
   });
@@ -41,8 +41,8 @@ describe("applyFill", () => {
     const state = buildState({ balances: { jpy: 0, btc: 1 }, orders: [order] });
     const c = candle(T0, 100_000, 100_000, 100_000, 100_000);
     const r = fillOk(state, order.id, c, 0.001);
-    expect(r.state.balances.btc).toBeCloseTo(0, 6);
-    expect(r.state.balances.jpy).toBeCloseTo(100_000 - 100, 6);
+    expect(r.state.balances.btc).toBe("0");
+    expect(r.state.balances.jpy).toBe("99900");
   });
 
   it("filledAt = candle.timestamp + 1min (close of bar)", () => {

@@ -10,11 +10,9 @@ import { buildState } from "../engine/helpers.ts";
 /**
  * 大きい数量の部分約定が作る状態から起動できること。
  *
- * `fillOrder` は残量ちょうどの約定を全約定とみなし `executedAmount` を `startAmount` へ
- * 揃えるので（不変量 3）、trade の `amount` 合計は `startAmount` と最大 1 ulp ずれる。
- * `startAmount` が `8192` を超えるとその 1 ulp が不変量 5 の旧許容差 `1e-12` を上回り、
- * **手で state を編集せず互換ルートと `/_control/` だけで作った状態が読み込み時の検査で
- * 違反と判定され、次の起動が止まっていた**。許容差を大きさへ比例させて決着させた件の回帰テスト。
+ * 倍精度で計算すると `8208.0011 − 16.0009` は `8192.000199999999` になり、trade の `amount`
+ * の合計が `startAmount` からずれる。数量は 10 進の文字列で正確に持つので、合計は
+ * `startAmount` にちょうど一致し、書き出した状態は読み込み時の不変量の検査を通る。
  */
 describe("large-amount partial fill then full fill", () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -47,7 +45,7 @@ describe("large-amount partial fill then full fill", () => {
     expect(placed.statusCode).toBe(200);
     const orderId = (placed.json() as { data: { order_id: number } }).data.order_id;
 
-    // 2. 16.0009 だけ部分約定させる。残量は 8192.000199999999 になる。
+    // 2. 16.0009 だけ部分約定させる。残量はちょうど 8192.0002 になる。
     const partial = await fastify.inject({
       method: "POST",
       url: `/_control/orders/${orderId}/fill`,
@@ -55,7 +53,7 @@ describe("large-amount partial fill then full fill", () => {
     });
     expect(partial.statusCode).toBe(200);
 
-    // 3. 本文 {} で残量を全部約定させる。ここでクランプが効く。
+    // 3. 本文 {} で残量を全部約定させる。
     const rest = await fastify.inject({
       method: "POST",
       url: `/_control/orders/${orderId}/fill`,
@@ -66,16 +64,15 @@ describe("large-amount partial fill then full fill", () => {
     const state = store.state();
     const order = state.orders.find((o) => o.id === String(orderId));
     expect(order?.status).toBe("FULLY_FILLED");
-    // クランプのずれが実在すること（これが 0 になったらこのテストは境界を踏んでいない）。
+    // trade の数量の合計は約定済み数量にちょうど一致する。
     const fills = state.trades.filter((t) => t.orderId === String(orderId));
-    const tradeSum = fills.reduce((sum, t) => sum + t.amount, 0);
-    expect(tradeSum).not.toBe(order?.executedAmount);
-    expect(Math.abs(tradeSum - order!.executedAmount)).toBeGreaterThan(1e-12);
+    expect(fills.map((t) => t.amount)).toEqual(["16.0009", "8192.0002"]);
+    expect(order?.executedAmount).toBe("8208.0011");
     expect(invariantViolations(state)).toEqual([]);
 
     // 書き出した state ファイルから起動できること（loadOrInitDefault は違反があれば throw する）。
     await store.persist();
-    const reloaded = await loadOrInitDefault(1_000_000, { path, fillMode: "manual" });
+    const reloaded = await loadOrInitDefault("1000000", { path, fillMode: "manual" });
     // 自動修復していないこと。読み直した状態は書き出したものと同じ。
     const reloadedOrder = reloaded.state().orders.find((o) => o.id === String(orderId));
     expect(reloadedOrder?.executedAmount).toBe(order?.executedAmount);

@@ -20,51 +20,6 @@ import {
  * （同じ理由。数量 4 桁・価格 0 桁は `docs/fidelity.md` の「数量・価格の精度」節の値）。
  */
 
-/**
- * **見つかったがまだ直していない実装の不具合。** このテスト群が見つけたもので、直す PR は
- * テストを足す PR とは分けている。フラグが `true` の間は、その不具合が出す
- * ずれ**だけ**を許し、それ以外は完全一致を求める。直す PR がフラグを `false` にして
- * 許容を外し、同じ PR に再現テストを足す。
- *
- * 許す幅はどれも「不具合がそのとき実際に出す値」に限ってある。広く許すと、別の誤りまで
- * 素通りさせてしまうため。
- */
-export const KNOWN_BUGS = {
-  /**
-   * 平均約定価格がちょうど価格桁の半分のとき、倍精度の割り算（例: `1000.4999999999999`）で
-   * 小さい側へ倒れていた。**直した**（半分から相対 `2^-46` 以内を半分とみなす。
-   * `src/routes/format.ts` の `formatAveragePrice()`）。
-   */
-  averagePriceHalfDown: false,
-
-  /**
-   * `GET /v1/user/assets` の切り捨てが 1 単位ずれる。`toMinimumUnits()` が `toPrecision(15)` で
-   * 塵を落としてから切り捨てるため、(a) 誤差が 15 桁目の半分を超えると下へ
-   * （`126.0936 − 56.0426 − 60.0510` が `9.99999999`）、(b) 正確な値が 15 桁を超えると上へ
-   * （1,000 万円以上で小数 8 桁を持つ金額）ずれる。`docs/fidelity.md` の「残高の桁」節は
-   * 正確な値の切り捨てを約束している。**直した**（本物の端数の間隔より細かい絶対値の幅で
-   * 塵を格子点へ戻し、それより遠ければ切り捨てる。`src/routes/format.ts` の `toMinimumUnits()`）。
-   */
-  assetTruncationOffByOne: false,
-
-  /**
-   * `POST /_control/orders/:id/fill` に残量ちょうどの `amount` を渡すと、倍精度の残量
-   * （`0.3 − 0.1 = 0.19999999999999998`）より大きいとして `INVALID_AMOUNT` で断られていた。
-   * **直した**（残量との比較を数量の格子の上で行う。`src/routes/control.ts`）。
-   */
-  fillExactRemainingRejected: false,
-
-  /**
-   * 数量の格子（4 桁）に載った数量でも、`6710.8864`（スケール後 `2^26`）以上だと `40001` で
-   * 断られることがある（`9988.8399` など）。`fitsDigits()` の許容幅 `1e-8` をスケール後に当てて
-   * いて、その大きさでは 1 ulp（`1.49e-8`）が幅を超えるため。xrp_jpy も同じ 4 桁なので、
-   * 1 万 XRP 程度の普通の数量で起きる。`docs/fidelity.md` の「数量・価格の精度」節が断るのは
-   * 桁に収まらない数量だけ。**直した**（許容幅にスケール後の値に比例する側を足した。
-   * `src/engine/precision.ts` の `fitsDigits()`）。
-   */
-  largeAmountDigitsRejected: false,
-};
-
 export type Side = "buy" | "sell";
 export type OrderType = "limit" | "market";
 export type Status =
@@ -255,45 +210,6 @@ export function expectedAveragePrice(o: ModelOrder): string {
 }
 
 /**
- * 平均約定価格（約定代金 ÷ 約定量）として受ける値。原則は四捨五入した 1 つだけで、次の 2 つの
- * 場合だけ隣も受ける。
- *
- * - **ちょうど半分**: `KNOWN_BUGS.averagePriceHalfDown` の間は、小さい側も受ける
- * - **半分から平均の `2^-46` 倍以内（ちょうど半分を除く）**: 実装は約定代金と約定量を倍精度で
- *   割る（`docs/fidelity.md` の「平均約定価格の丸め」節: 内部は倍精度のまま）。この帯では
- *   10 進の平均と倍精度の商が半分の別の側に落ち得るので、両隣を受ける。例: 3355.4431 BTC を
- *   1 億円、3355.4432 BTC を 99,999,999 円で約定させると、10 進の平均は 99,999,999.4999999925… で
- *   四捨五入は 99,999,999 だが、倍精度の商はちょうど 99,999,999.5 になる。帯に入るのは、
- *   約定量の単位数 × 平均（価格単位）が `2^45` を超えるときだけ。帯は実装と同じく 0.25 価格単位で頭打ち
- */
-export function acceptableAverages(notional: Units, executed: Units, digits: number): Units[] {
-  const nearest = divRoundHalfUp(notional, executed, digits);
-  const step = fromScaled(1n, digits);
-  const scale = 10n ** BigInt(digits);
-  // x = 平均 × 10^digits = notional × scale / executed。r = 2 × (notional × scale mod executed) と
-  // おくと、x の小数部と半分の距離は |r − executed| / (2 × executed)。
-  const r = (2n * notional * scale) % (2n * executed);
-  const gap = r > executed ? r - executed : executed - r;
-  if (gap === 0n) {
-    return KNOWN_BUGS.averagePriceHalfDown ? [nearest, nearest - step] : [nearest];
-  }
-  // 距離 ≤ x × 2^-46  ⇔  gap × 2^46 ≤ 2 × notional × scale。実装は帯を 0.25 価格単位で
-  // 頭打ちにするので、距離 ≤ 0.25  ⇔  2 × gap ≤ executed も求める。
-  if (gap * 2n ** 46n <= 2n * notional * scale && 2n * gap <= executed) {
-    // 半分より下なら四捨五入は切り下げなので上も、上なら切り上げなので下も受ける。
-    return [nearest, r < executed ? nearest + step : nearest - step];
-  }
-  return [nearest];
-}
-
-/** 注文の平均約定価格として受ける文字列（`acceptableAverages()`）。未約定は `"0"` だけ。 */
-export function acceptableAveragePrices(o: ModelOrder): string[] {
-  if (o.executed === 0n) return ["0"];
-  const digits = PAIR_SPECS[o.pair].priceDigits;
-  return acceptableAverages(o.notional, o.executed, digits).map((u) => formatDec(u, digits));
-}
-
-/**
  * 注文オブジェクトの期待値。出す条件は `docs/fidelity.md` の「注文の固定フィールド」節と
  * 「注文の `canceled_at`」節をそのまま書き下す。
  */
@@ -319,24 +235,17 @@ export function expectedOrder(o: ModelOrder): Record<string, unknown> {
   return shape;
 }
 
-/** 手数料を `FEE_DIGITS` 桁へ四捨五入した値と、ちょうど半分かどうか。 */
-export function feeRounding(fee: Units): { nearest: string; half: boolean; down: string } {
+/** 手数料を `FEE_DIGITS` 桁へ四捨五入する。手数料は負にならないので、ちょうど半分は切り上げ。 */
+export function roundFee(fee: Units): string {
   const step = fromScaled(1n, FEE_DIGITS);
   const down = truncTo(fee, FEE_DIGITS);
-  const rest = fee - down;
-  const half = rest * 2n === step;
-  const nearest = rest * 2n >= step ? down + step : down;
-  return {
-    nearest: formatDec(nearest, FEE_DIGITS),
-    half,
-    down: formatDec(down, FEE_DIGITS),
-  };
+  return formatDec(fee - down >= step - (fee - down) ? down + step : down, FEE_DIGITS);
 }
 
 /** 約定オブジェクトの期待値（`docs/fidelity.md` の「約定の固定フィールド」節）。 */
 export function expectedTrade(t: ModelTrade): Record<string, unknown> {
   const spec = PAIR_SPECS[t.pair];
-  const fee = feeRounding(t.fee).nearest;
+  const fee = roundFee(t.fee);
   return {
     trade_id: Number(t.id),
     order_id: Number(t.orderId),

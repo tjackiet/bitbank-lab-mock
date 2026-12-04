@@ -1,21 +1,28 @@
 import {
+  type Decimal,
+  fromUnits,
+  mulUnits,
+  toUnits,
+  tryUnits,
+  unitsFromNumber,
+} from "./decimal.ts";
+import {
   amountOf,
-  availableOf,
+  availableUnits,
+  buyLockUnits,
   DEFAULT_TAKER_FEE_RATE,
   isActive,
   type OrderRecord,
   type PaperState,
   pairAssets,
-  remainingOf,
   type TradeRecord,
 } from "./state.ts";
 import type { Result } from "./types.ts";
 
-/** invariants.ts の AMOUNT_ABS_TOL と同じ値だが連動しない。片方を変えてももう片方は追従させなくてよい。 */
-const AMOUNT_EPS = 1e-12;
+/** モックが決めた上限で、bitbank API の値ではない。数量・価格・代金に置き、残高が際限なく大きくなるのを防ぐ。 */
+export const MAX_QUANTITY: Decimal = "1000000000000000";
 
-/** モックが決めた上限で、bitbank API の値ではない。無いと有限の入力から Infinity や NaN の残高ができる。 */
-export const MAX_QUANTITY = 1e15;
+export const MAX_QUANTITY_UNITS = toUnits(MAX_QUANTITY);
 
 export const TransitionError = {
   ORDER_NOT_FOUND: "ORDER_NOT_FOUND",
@@ -43,8 +50,8 @@ export type PlaceOrderInput = {
   pair: string;
   side: "buy" | "sell";
   type: "limit" | "market";
-  amount: number;
-  price?: number;
+  amount: Decimal;
+  price?: Decimal;
 };
 
 export type TransitionOk = {
@@ -71,38 +78,38 @@ function replaceOrder(state: PaperState, order: OrderRecord): PaperState {
   };
 }
 
+function addTo(balances: Record<string, Decimal>, asset: string, delta: bigint): void {
+  balances[asset] = fromUnits(toUnits(amountOf(balances, asset)) + delta);
+}
+
 export function placeOrder(
   state: PaperState,
   input: PlaceOrderInput,
   now: string,
-  marketPrice?: number,
+  marketPrice?: Decimal,
   feeRate: number = DEFAULT_TAKER_FEE_RATE,
 ): TransitionResult {
   const assets = pairAssets(input.pair);
   if (!assets) return fail(TransitionError.INVALID_PAIR);
-  if (!Number.isFinite(input.amount) || input.amount <= 0 || input.amount > MAX_QUANTITY) {
+  const amount = tryUnits(input.amount);
+  if (amount === null || amount <= 0n || amount > MAX_QUANTITY_UNITS) {
     return fail(TransitionError.INVALID_AMOUNT);
   }
   if (!canIssue(state.nextOrderSeq)) return fail(TransitionError.ORDER_SEQ_EXHAUSTED);
 
   const [base, quote] = assets;
   const isLimit = input.type === "limit";
-  const refPrice = isLimit ? input.price : marketPrice;
-  if (
-    refPrice === undefined ||
-    !Number.isFinite(refPrice) ||
-    refPrice <= 0 ||
-    refPrice > MAX_QUANTITY
-  ) {
+  const refText = isLimit ? input.price : marketPrice;
+  const refPrice = refText === undefined ? null : tryUnits(refText);
+  if (refPrice === null || refPrice <= 0n || refPrice > MAX_QUANTITY_UNITS) {
     return fail(
       isLimit ? TransitionError.LIMIT_PRICE_REQUIRED : TransitionError.MARKET_PRICE_REQUIRED,
     );
   }
-  if (refPrice * input.amount > MAX_QUANTITY) return fail(TransitionError.INVALID_AMOUNT);
-  // computeLocked と同じ式で見る。ずれると不変量 6 が破れる。
+  if (mulUnits(refPrice, amount) > MAX_QUANTITY_UNITS) return fail(TransitionError.INVALID_AMOUNT);
   const lockedAsset = input.side === "buy" ? quote : base;
-  const need = input.side === "buy" ? refPrice * input.amount * (1 + feeRate) : input.amount;
-  if (availableOf(state, lockedAsset, feeRate) < need) {
+  const need = input.side === "buy" ? buyLockUnits(refPrice, amount, feeRate) : amount;
+  if (availableUnits(state, lockedAsset, feeRate) < need) {
     return fail(TransitionError.INSUFFICIENT_FUNDS);
   }
 
@@ -111,10 +118,10 @@ export function placeOrder(
     pair: input.pair,
     side: input.side,
     type: input.type,
-    price: isLimit ? refPrice : null,
-    startAmount: input.amount,
-    executedAmount: 0,
-    executedNotional: 0,
+    price: isLimit ? fromUnits(refPrice) : null,
+    startAmount: fromUnits(amount),
+    executedAmount: "0",
+    executedNotional: "0",
     status: "UNFILLED",
     orderedAt: now,
     canceledAt: null,
@@ -127,14 +134,14 @@ export function placeOrder(
     updatedAt: now,
   };
   if (isLimit) return ok({ state: placed, order });
-  return fillOrder(placed, order.id, refPrice, input.amount, now, feeRate);
+  return fillOrder(placed, order.id, fromUnits(refPrice), order.startAmount, now, feeRate);
 }
 
 export function fillOrder(
   state: PaperState,
   orderId: string,
-  price: number,
-  amount: number,
+  price: Decimal,
+  amount: Decimal,
   at: string,
   feeRate: number = DEFAULT_TAKER_FEE_RATE,
 ): FillResult {
@@ -142,50 +149,45 @@ export function fillOrder(
   if (!current) return fail(TransitionError.ORDER_NOT_FOUND);
   if (!isActive(current)) return fail(TransitionError.ORDER_NOT_ACTIVE);
   if (!canIssue(state.nextTradeSeq)) return fail(TransitionError.TRADE_SEQ_EXHAUSTED);
-  const remaining = remainingOf(current);
-  if (!Number.isFinite(amount) || amount <= 0 || amount - remaining > AMOUNT_EPS) {
+  const executed = toUnits(current.executedAmount);
+  const remaining = toUnits(current.startAmount) - executed;
+  const fillAmount = tryUnits(amount);
+  if (fillAmount === null || fillAmount <= 0n || fillAmount > remaining) {
     return fail(TransitionError.INVALID_AMOUNT);
   }
-  const fully = remaining - amount <= AMOUNT_EPS;
-  const fillAmount = fully ? remaining : amount;
-  const executedAmount = fully ? current.startAmount : current.executedAmount + fillAmount;
-  // 足す数量が 1 ulp より小さいと和が変わらないか発注数量へ飛ぶので、その部分約定は受け付けない。
-  if (
-    !fully &&
-    !(executedAmount > current.executedAmount && executedAmount < current.startAmount)
-  ) {
-    return fail(TransitionError.INVALID_AMOUNT);
-  }
-  if (!Number.isFinite(price) || price <= 0 || price > MAX_QUANTITY) {
+  const fillPrice = tryUnits(price);
+  if (fillPrice === null || fillPrice <= 0n || fillPrice > MAX_QUANTITY_UNITS) {
     return fail(TransitionError.INVALID_PRICE);
   }
   // 不利な価格を受け付けないのは、発注時にロックした分を超えて使わないため（不変量 6）。
   if (current.type === "limit" && current.price != null) {
-    const worse = current.side === "buy" ? price > current.price : price < current.price;
+    const limit = toUnits(current.price);
+    const worse = current.side === "buy" ? fillPrice > limit : fillPrice < limit;
     if (worse) return fail(TransitionError.INVALID_PRICE);
   }
+  const notional = mulUnits(fillPrice, fillAmount);
   // 売りは注文価格より高く約定できるので、発注時に見た代金の上限をここでも見る。
-  if (price * fillAmount > MAX_QUANTITY) return fail(TransitionError.INVALID_PRICE);
+  if (notional > MAX_QUANTITY_UNITS) return fail(TransitionError.INVALID_PRICE);
 
   const assets = pairAssets(current.pair);
   if (!assets) return fail(TransitionError.INVALID_PAIR);
   const [base, quote] = assets;
-  const notional = price * fillAmount;
-  const feeQuote = notional * feeRate;
+  // 買いの差し引き（代金 + 手数料）は buyLockUnits() と同じ値になる。代金は 18 桁の格子に載っているため。
+  const feeQuote = mulUnits(notional, unitsFromNumber(feeRate));
   const balances = { ...state.balances };
   if (current.side === "buy") {
-    balances[quote] = amountOf(balances, quote) - (notional + feeQuote);
-    balances[base] = amountOf(balances, base) + fillAmount;
+    addTo(balances, quote, -(notional + feeQuote));
+    addTo(balances, base, fillAmount);
   } else {
-    balances[base] = amountOf(balances, base) - fillAmount;
-    balances[quote] = amountOf(balances, quote) + (notional - feeQuote);
+    addTo(balances, base, -fillAmount);
+    addTo(balances, quote, notional - feeQuote);
   }
 
-  const executedNotional = current.executedNotional + notional;
+  const fully = fillAmount === remaining;
   const order: OrderRecord = {
     ...current,
-    executedAmount,
-    executedNotional,
+    executedAmount: fromUnits(executed + fillAmount),
+    executedNotional: fromUnits(toUnits(current.executedNotional) + notional),
     status: fully ? "FULLY_FILLED" : "PARTIALLY_FILLED",
     updatedAt: at,
   };
@@ -195,9 +197,9 @@ export function fillOrder(
     pair: current.pair,
     side: current.side,
     type: current.type,
-    amount: fillAmount,
-    price,
-    feeQuote,
+    amount: fromUnits(fillAmount),
+    price: fromUnits(fillPrice),
+    feeQuote: fromUnits(feeQuote),
     makerTaker: current.type === "limit" ? "maker" : "taker",
     executedAt: at,
   };

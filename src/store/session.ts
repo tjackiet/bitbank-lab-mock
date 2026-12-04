@@ -1,5 +1,6 @@
 import type { Candle } from "../engine/candles.ts";
 import { defaultFetchCandles } from "../engine/candles.ts";
+import type { Decimal } from "../engine/decimal.ts";
 import { ONE_MIN_MS, runTick, tickWindowFromMs } from "../engine/match.ts";
 import { defaultStatePath, loadState, saveState } from "../engine/persist.ts";
 import {
@@ -353,7 +354,7 @@ function assertVirtualClockUsable(state: PaperState, mode: FillMode): void {
 }
 
 export async function loadOrInitDefault(
-  initialJpy: number,
+  initialJpy: Decimal,
   opts: SessionStoreOptions = {},
 ): Promise<SessionStore> {
   const path = opts.path === undefined ? defaultStatePath("default") : opts.path;

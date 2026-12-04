@@ -10,6 +10,7 @@ import {
   saveState,
   sweepOrphanTempFiles,
 } from "../../src/engine/persist.ts";
+import type { PaperState } from "../../src/engine/state.ts";
 import { fillOrder, placeOrder } from "../../src/engine/transitions.ts";
 import type { Logger } from "../../src/engine/types.ts";
 import { loadOrInitDefault } from "../../src/store/session.ts";
@@ -102,7 +103,7 @@ const V1_STATE = {
 
 // 売り注文の量は btc 残高（0.001）以下でなければならない。v2 のエンジンも発注時に
 // availableOf でロックを見ていたので、これを超える openOrders は v2 では作れない。
-// 超えていると移行後に不変量 6（locked <= 残高）を破り、書き戻した v3 が読めなくなる。
+// 超えていると移行後に不変量 6（locked <= 残高）を破り、書き戻した v4 が読めなくなる。
 const V2_STATE = {
   ...V1_STATE,
   version: 2,
@@ -120,7 +121,7 @@ const V2_STATE = {
   ],
 };
 
-// スキーマは通るが不変量を破る v3 の状態。注文 1 件で executedAmount > startAmount、
+// スキーマは通るが不変量を破る v4 の状態。注文 1 件で executedAmount > startAmount、
 // status は UNFILLED、trades は空、jpy 残高は負。不変量 1 / 2 / 5 / 5 / 6 / 6 を破る。
 const INVARIANT_BREAKING = buildState({
   balances: { jpy: -500_000 },
@@ -176,7 +177,13 @@ describe("loadState", () => {
     ["不正な JSON", "{ orders: [] "],
     ["空ファイル", ""],
     ["スキーマ違反（未知の version）", JSON.stringify({ version: 99, orders: [] })],
-    ["スキーマ違反（必須フィールド欠落）", JSON.stringify({ version: 3, orders: [] })],
+    ["スキーマ違反（必須フィールド欠落）", JSON.stringify({ version: 4, orders: [] })],
+    ["v4 の数量が数値", JSON.stringify({ ...buildState(), balances: { jpy: 1_000_000 } })],
+    ["v4 の数量が指数表記", JSON.stringify({ ...buildState(), balances: { jpy: "1e6" } })],
+    [
+      "v4 の数量の小数部が 19 桁",
+      JSON.stringify({ ...buildState(), balances: { jpy: "0.0000000000000000001" } }),
+    ],
     [
       "途中で切れたファイル",
       `${JSON.stringify(buildState({ orders: [buildOrder()] }), null, 2)}\n`.slice(0, 120),
@@ -189,7 +196,7 @@ describe("loadState", () => {
       const r = await loadState(path);
       expect(r.success).toBe(false);
 
-      await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow();
+      await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow();
       // 起動に失敗しても壊れたファイルはそのまま残す（調査できるように）。
       expect(await readFile(path, "utf-8")).toBe(content);
     });
@@ -211,7 +218,7 @@ describe("読み込み時の不変量検査", () => {
 
   // スキーマだけでは負の remaining_amount を持つ状態が通ってしまう。壊れた JSON と
   // 同じ fail-closed に揃え、不変量を破る状態では起動させない。
-  it("不変量を破る v3 の state では fail-closed になる", async () => {
+  it("不変量を破る v4 の state では fail-closed になる", async () => {
     const content = `${JSON.stringify(INVARIANT_BREAKING, null, 2)}\n`;
     await writeFile(path, content, "utf-8");
 
@@ -229,7 +236,7 @@ describe("読み込み時の不変量検査", () => {
     expect(r.error).toContain("6: locked[jpy]=");
 
     // 起動も失敗し、違反の内容はそのまま throw されるメッセージに乗る。
-    await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow(
+    await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow(
       /1: order 1 executedAmount=0.005 startAmount=0.001/,
     );
     // 壊れたファイルは直さず、消さずに残す。
@@ -257,10 +264,10 @@ describe("読み込み時の不変量検査", () => {
     expect(r.success).toBe(false);
     if (r.success) throw new Error("unreachable");
     expect(r.error).toContain("6: locked[constructor]=999 exceeds balance=0");
-    await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow(/locked\[constructor\]/);
+    await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow(/locked\[constructor\]/);
   });
 
-  it("不変量を満たす v3 の state では起動する", async () => {
+  it("不変量を満たす v4 の state では起動する", async () => {
     const state = buildState({
       balances: { jpy: 9_995_000, btc: 0.001 },
       orders: [
@@ -274,38 +281,35 @@ describe("読み込み時の不変量検査", () => {
     await writeFile(path, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
 
     expect(await loadState(path)).toEqual({ success: true, data: state });
-    const store = await loadOrInitDefault(1_000_000, { path, fillMode: "manual" });
+    const store = await loadOrInitDefault("1000000", { path, fillMode: "manual" });
     expect(store.state()).toEqual(state);
   });
 
-  // 残高は約定のたびに代金を引いた結果で、ロックは残量から計算し直すので、残高を使い切る
-  // 買いを部分約定させると、ロックが残高を丸めの分だけ上回る（ここでは 1.9e-9）。
-  // 固定の 1e-9 で判定していたころは、この状態を書き出すと次の起動で読めなかった。
+  // 残高は約定のたびに代金を引いた結果で、ロックは残量から計算し直す。残高を使い切る買いを
+  // 部分約定させても、ロックは残高とちょうど等しく、書き出した状態を次の起動で読める。
   it("残高を使い切る買いを部分約定させた状態を書き出して読み戻せる", async () => {
     const placed = placeOrder(
       buildState({ balances: { jpy: 8_410_080 } }),
-      { pair: "btc_jpy", side: "buy", type: "limit", amount: 8.4, price: 1_000_000 },
+      { pair: "btc_jpy", side: "buy", type: "limit", amount: "8.4", price: "1000000" },
       "2026-01-01T00:00:00.000Z",
     );
     if (!placed.success) throw new Error(placed.error);
-    const filled = fillOrder(placed.data.state, "1", 1_000_000, 0.1, "2026-01-01T00:01:00.000Z");
+    const filled = fillOrder(placed.data.state, "1", "1000000", "0.1", "2026-01-01T00:01:00.000Z");
     if (!filled.success) throw new Error(filled.error);
-    expect(filled.data.state.balances.jpy).toBe(8_309_960);
+    expect(filled.data.state.balances.jpy).toBe("8309960");
 
     expect(await saveState(path, filled.data.state)).toEqual({ success: true, data: true });
     expect(await loadState(path)).toEqual({ success: true, data: filled.data.state });
-    const store = await loadOrInitDefault(1_000_000, { path, fillMode: "manual" });
+    const store = await loadOrInitDefault("1000000", { path, fillMode: "manual" });
     expect(store.state()).toEqual(filled.data.state);
   });
 
   // 不変量 6 のロック額は手数料込みなので、SessionStore と同じ手数料率で判定しないと
   // 境界の注文で結果が変わる。loadOrInitDefault は opts.feeRate をそのまま渡す。
   it("不変量 6 の判定には呼び出し側の手数料率を使う", async () => {
-    const price = 5_000_000;
-    const amount = 0.002;
     const state = buildState({
-      balances: { jpy: price * amount },
-      orders: [buildOrder({ price, startAmount: amount })],
+      balances: { jpy: 10_000 },
+      orders: [buildOrder({ price: 5_000_000, startAmount: 0.002 })],
     });
     await writeFile(path, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
 
@@ -314,11 +318,11 @@ describe("読み込み時の不変量検査", () => {
     expect(withFee.success).toBe(false);
     if (withFee.success) throw new Error("unreachable");
     expect(withFee.error).toContain("6: locked[jpy]=");
-    await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow();
+    await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow();
 
     // 手数料 0 の store ではロックはちょうど残高に等しく、違反ではない。
     expect(await loadState(path, { feeRate: 0 })).toEqual({ success: true, data: state });
-    const store = await loadOrInitDefault(1_000_000, { path, feeRate: 0, fillMode: "manual" });
+    const store = await loadOrInitDefault("1000000", { path, feeRate: 0, fillMode: "manual" });
     expect(store.state()).toEqual(state);
   });
 
@@ -335,7 +339,7 @@ describe("読み込み時の不変量検査", () => {
     expect(warnings[0]).toContain("migrated paper state violates invariants");
     expect(warnings[0]).toContain("6: locked[btc]=0.002 exceeds balance=0.001");
 
-    // ただし移行後の v3 を書き戻すと、次の起動は v3 として fail-closed になる。
+    // ただし移行後の v4 を書き戻すと、次の起動は v4 として fail-closed になる。
     expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
     const second = await loadState(path, { logger });
     expect(second.success).toBe(false);
@@ -368,7 +372,7 @@ describe("読み込み時の前提の検査", () => {
   // 約定が終端レコードまで書き換える（不変量 4 が破れる）。runTick は同じ id を 2 回
   // applyFill へ渡すので、2 件目が失敗してその tick が丸ごと断られる。
   // 読み込みで落として、起動させない。
-  it("注文 id が重複する v3 の state では fail-closed になる", async () => {
+  it("注文 id が重複する v4 の state では fail-closed になる", async () => {
     const content = `${JSON.stringify(
       buildState({ orders: [buildOrder(), buildOrder({ status: "REJECTED" })] }),
       null,
@@ -383,7 +387,7 @@ describe("読み込み時の前提の検査", () => {
     // どの id が重なっているかがメッセージに出ること。
     expect(r.error).toContain("order-id: duplicate order id 1 (2 records)");
 
-    await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow(
+    await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow(
       /order-id: duplicate order id 1 \(2 records\)/,
     );
     // 壊れたファイルは直さず、消さずに残す。
@@ -391,7 +395,7 @@ describe("読み込み時の前提の検査", () => {
   });
 
   // trade id の重複は trade_history に同じ trade_id の 2 行として出る。
-  it("trade id が重複する v3 の state では fail-closed になる", async () => {
+  it("trade id が重複する v4 の state では fail-closed になる", async () => {
     const state = buildState({
       orders: [
         buildOrder({ status: "FULLY_FILLED", executedAmount: 0.002, executedNotional: 10_000 }),
@@ -404,7 +408,7 @@ describe("読み込み時の前提の検査", () => {
     expect(r.success).toBe(false);
     if (r.success) throw new Error("unreachable");
     expect(r.error).toContain("trade-id: duplicate trade id 1 (2 records)");
-    await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow(
+    await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow(
       /trade-id: duplicate trade id 1/,
     );
   });
@@ -424,7 +428,7 @@ describe("読み込み時の前提の検査", () => {
     if (r.success) throw new Error("unreachable");
     // どのフィールドがどの id と食い違っているかが出ること。
     expect(r.error).toContain("order-seq: nextOrderSeq=3 <= existing order id 5");
-    await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow(
+    await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow(
       /order-seq: nextOrderSeq=3 <= existing order id 5/,
     );
   });
@@ -456,7 +460,7 @@ describe("読み込み時の前提の検査", () => {
     });
     const placed = placeOrder(
       seed,
-      { pair: "btc_jpy", side: "sell", type: "limit", amount: 0.001, price: 6_000_000 },
+      { pair: "btc_jpy", side: "sell", type: "limit", amount: "0.001", price: "6000000" },
       "2026-01-01T00:00:00.000Z",
       undefined,
       0,
@@ -471,7 +475,7 @@ describe("読み込み時の前提の検査", () => {
       data: placed.data.state,
     });
     // 起動もでき、以後の発注だけが断られる（重複 id は配らない）。
-    const store = await loadOrInitDefault(1_000_000, { path, feeRate: 0, fillMode: "manual" });
+    const store = await loadOrInitDefault("1000000", { path, feeRate: 0, fillMode: "manual" });
     expect(store.state().nextOrderSeq).toBe(Number.MAX_SAFE_INTEGER + 1);
   });
 
@@ -481,7 +485,7 @@ describe("読み込み時の前提の検査", () => {
       orders: [buildOrder({ side: "sell" })],
       nextTradeSeq: Number.MAX_SAFE_INTEGER,
     });
-    const filled = fillOrder(seed, "1", 5_000_000, 0.001, "2026-01-01T00:01:00.000Z", 0);
+    const filled = fillOrder(seed, "1", "5000000", "0.001", "2026-01-01T00:01:00.000Z", 0);
     if (!filled.success) throw new Error(filled.error);
     expect(filled.data.trade?.tradeId).toBe("9007199254740991");
     expect(filled.data.state.nextTradeSeq).toBe(Number.MAX_SAFE_INTEGER + 1);
@@ -502,7 +506,7 @@ describe("読み込み時の前提の検査", () => {
     expect(r.success).toBe(false);
     if (r.success) throw new Error("unreachable");
     expect(r.error).toContain("start-amount: order 1 startAmount=0");
-    await expect(loadOrInitDefault(1_000_000, { path })).rejects.toThrow(
+    await expect(loadOrInitDefault("1000000", { path })).rejects.toThrow(
       /start-amount: order 1 startAmount=0/,
     );
   });
@@ -546,7 +550,7 @@ describe("読み込み時の前提の検査", () => {
     expect(r.error).not.toContain("6: balance[jpy]");
   });
 
-  it("前提を満たす v3 の state では引き続き起動する", async () => {
+  it("前提を満たす v4 の state では引き続き起動する", async () => {
     const state = buildState({
       balances: { jpy: 9_995_000, btc: 0.001 },
       orders: [
@@ -558,8 +562,222 @@ describe("読み込み時の前提の検査", () => {
     await writeFile(path, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
 
     expect(await loadState(path)).toEqual({ success: true, data: state });
-    const store = await loadOrInitDefault(1_000_000, { path, fillMode: "manual" });
+    const store = await loadOrInitDefault("1000000", { path, fillMode: "manual" });
     expect(store.state()).toEqual(state);
+  });
+});
+
+/** v4 の状態を、数量を倍精度の数で持つ v3 の形にする。 */
+function toV3(state: PaperState) {
+  return {
+    ...state,
+    version: 3,
+    initialJpy: Number(state.initialJpy),
+    balances: Object.fromEntries(Object.entries(state.balances).map(([k, v]) => [k, Number(v)])),
+    orders: state.orders.map((o) => ({
+      ...o,
+      price: o.price === null ? null : Number(o.price),
+      startAmount: Number(o.startAmount),
+      executedAmount: Number(o.executedAmount),
+      executedNotional: Number(o.executedNotional),
+    })),
+    trades: state.trades.map((t) => ({
+      ...t,
+      amount: Number(t.amount),
+      price: Number(t.price),
+      feeQuote: Number(t.feeQuote),
+    })),
+  };
+}
+
+const V3_ORDER = {
+  id: "1",
+  pair: "btc_jpy",
+  side: "buy",
+  type: "limit",
+  status: "FULLY_FILLED",
+  orderedAt: "2026-01-01T00:00:00.000Z",
+  canceledAt: null,
+  updatedAt: "2026-01-01T00:02:00.000Z",
+};
+
+const V3_TRADE = {
+  orderId: "1",
+  pair: "btc_jpy",
+  side: "buy",
+  type: "limit",
+  makerTaker: "maker",
+  executedAt: "2026-01-01T00:01:00.000Z",
+};
+
+describe("v3 からの移行", () => {
+  let dir: string;
+  let path: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "bitbank-mock-v3-"));
+    path = join(dir, "state.json");
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("倍精度の誤差を、フィールドごとの桁へ四捨五入して取り除く", async () => {
+    const v3 = {
+      ...toV3(buildState()),
+      initialJpy: 1_000_000,
+      // 999984.982 から倍精度の誤差ほどずれた値。リテラルで書くと lint が桁落ちとみなすので、差で作る。
+      balances: { jpy: 999_984.982 - 1e-10, btc: 0.1 + 0.2 },
+      orders: [
+        {
+          ...V3_ORDER,
+          price: 49.999999999,
+          startAmount: 0.1 + 0.2,
+          executedAmount: 0.1 + 0.2,
+          executedNotional: 15.000000000000002,
+        },
+      ],
+      trades: [
+        { ...V3_TRADE, tradeId: "1", amount: 0.1, price: 50, feeQuote: 0.006 },
+        { ...V3_TRADE, tradeId: "2", amount: 0.2, price: 50, feeQuote: 0.012000000000000002 },
+      ],
+      nextOrderSeq: 2,
+      nextTradeSeq: 3,
+    };
+    await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
+
+    const { logger, warnings } = collectingLogger();
+    const r = await loadState(path, { logger });
+    if (!r.success || !r.data) throw new Error("移行に失敗した");
+    expect(warnings).toEqual([]);
+    expect(r.data.version).toBe(4);
+    expect(r.data.initialJpy).toBe("1000000");
+    expect(r.data.balances).toEqual({ jpy: "999984.982", btc: "0.3" });
+    expect(r.data.orders[0]).toMatchObject({
+      price: "50",
+      startAmount: "0.3",
+      executedAmount: "0.3",
+      executedNotional: "15",
+    });
+    expect(r.data.trades.map((t) => [t.amount, t.price, t.feeQuote])).toEqual([
+      ["0.1", "50", "0.006"],
+      ["0.2", "50", "0.012"],
+    ]);
+
+    // 書き戻すと v4 になり、読み直しても変わらない。
+    expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
+    expect(JSON.parse(await readFile(path, "utf-8")).version).toBe(4);
+    expect(await loadState(path)).toEqual({ success: true, data: r.data });
+  });
+
+  // 成行の約定価格は足の終値で、ペアの価格の桁に載るとは限らない（桁を登録していないペア）。
+  it("成行の約定価格は丸めず、代金と手数料はその桁に合わせる", async () => {
+    const v3 = {
+      ...toV3(buildState()),
+      initialJpy: 1_000_000,
+      balances: { jpy: 999_914.7748524, xrp: 1 },
+      orders: [
+        {
+          ...V3_ORDER,
+          pair: "xrp_jpy",
+          type: "market",
+          price: null,
+          startAmount: 1,
+          executedAmount: 1,
+          executedNotional: 85.123,
+        },
+      ],
+      trades: [
+        {
+          ...V3_TRADE,
+          tradeId: "1",
+          pair: "xrp_jpy",
+          type: "market",
+          makerTaker: "taker",
+          amount: 1,
+          price: 85.123,
+          feeQuote: 0.10214759999999999,
+        },
+      ],
+      nextOrderSeq: 2,
+      nextTradeSeq: 2,
+    };
+    await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
+
+    const { logger, warnings } = collectingLogger();
+    const r = await loadState(path, { logger });
+    if (!r.success || !r.data) throw new Error("移行に失敗した");
+    expect(warnings).toEqual([]);
+    expect(r.data.orders[0]?.executedNotional).toBe("85.123");
+    expect(r.data.trades[0]).toMatchObject({ price: "85.123", feeQuote: "0.1021476" });
+    expect(r.data.balances).toEqual({ jpy: "999914.7748524", xrp: "1" });
+  });
+
+  // 丸めた分だけ等式がずれ得るので、v3 の不変量の違反は v1 / v2 と同じく warn にとどめる。
+  it("不変量の違反は warn を出して読み込む", async () => {
+    await writeFile(path, `${JSON.stringify(toV3(INVARIANT_BREAKING), null, 2)}\n`, "utf-8");
+    const { logger, warnings } = collectingLogger();
+    const r = await loadState(path, { logger });
+    expect(r.success).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("migrated paper state violates invariants");
+    expect(warnings[0]).toContain("6: balance[jpy]=-500000 is negative");
+  });
+
+  it("前提の違反は読み込まない", async () => {
+    const duplicated = buildState({ orders: [buildOrder(), buildOrder({ status: "REJECTED" })] });
+    await writeFile(path, `${JSON.stringify(toV3(duplicated), null, 2)}\n`, "utf-8");
+    const r = await loadState(path);
+    expect(r.success).toBe(false);
+    if (r.success) throw new Error("unreachable");
+    expect(r.error).toContain("order-id: duplicate order id 1 (2 records)");
+  });
+
+  // 移行で数量 0 へ丸まった注文は前提（startAmount > 0）を破るので読み込まない。
+  it("数量が 0 へ丸まる注文は読み込まない", async () => {
+    const tiny = toV3(buildState({ orders: [buildOrder()] }));
+    tiny.orders[0]!.startAmount = 0.00004;
+    await writeFile(path, `${JSON.stringify(tiny, null, 2)}\n`, "utf-8");
+    const r = await loadState(path);
+    expect(r.success).toBe(false);
+    if (r.success) throw new Error("unreachable");
+    expect(r.error).toContain("start-amount: order 1 startAmount=0");
+  });
+});
+
+describe("v4 の数量の形", () => {
+  let dir: string;
+  let path: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "bitbank-mock-v4-"));
+    path = join(dir, "state.json");
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("末尾の 0 を持つ数量も読み、正規形に直す", async () => {
+    const state = buildState({ balances: { jpy: 9_995_000 }, orders: [buildOrder()] });
+    const padded = {
+      ...state,
+      initialJpy: "10000000.00",
+      balances: { jpy: "9995000.0000" },
+      orders: [{ ...state.orders[0], price: "5000000.0", startAmount: "0.0010" }],
+    };
+    await writeFile(path, `${JSON.stringify(padded, null, 2)}\n`, "utf-8");
+    expect(await loadState(path)).toEqual({ success: true, data: state });
+  });
+
+  it("書き出す数量は正規形の文字列", async () => {
+    const state = buildState({ balances: { jpy: 0.5, btc: 1 }, orders: [] });
+    expect(await saveState(path, state)).toEqual({ success: true, data: true });
+    const written = JSON.parse(await readFile(path, "utf-8"));
+    expect(written.version).toBe(4);
+    expect(written.initialJpy).toBe("10000000");
+    expect(written.balances).toEqual({ jpy: "0.5", btc: "1" });
   });
 });
 
@@ -576,25 +794,25 @@ describe("状態の移行", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  // 移行は冪等でなければならない。v1 / v2 を読んで v3 として書き戻し、
+  // 移行は冪等でなければならない。v1 / v2 を読んで v4 として書き戻し、
   // もう一度読んだときに結果が変わると、再起動のたびに状態が動いてしまう。
   for (const [name, legacy] of [
     ["v1", V1_STATE],
     ["v2", V2_STATE],
   ] as const) {
-    it(`${name} → v3 の移行は冪等`, async () => {
+    it(`${name} → v4 の移行は冪等`, async () => {
       await writeFile(path, `${JSON.stringify(legacy, null, 2)}\n`, "utf-8");
 
       const first = await loadState(path);
       if (!first.success || !first.data) throw new Error("移行に失敗した");
-      expect(first.data.version).toBe(3);
+      expect(first.data.version).toBe(4);
 
       // 同じファイルをもう一度読んでも同じ結果（読み取り自体が決定的）。
       const again = await loadState(path);
       if (!again.success) throw new Error(again.error);
       expect(again.data).toEqual(first.data);
 
-      // v3 として書き戻して読み直しても同じ（書き戻しが移行を二重適用しない）。
+      // v4 として書き戻して読み直しても同じ（書き戻しが移行を二重適用しない）。
       expect(await saveState(path, first.data)).toEqual({ success: true, data: true });
       const second = await loadState(path);
       if (!second.success) throw new Error(second.error);
@@ -605,7 +823,7 @@ describe("状態の移行", () => {
   // 移行は openOrders → history の順に積むだけで、かつては id の衝突を見ていなかった。
   // 重複を抱えたまま起動すると replaceOrder が id 一致の全件を置き換えて 500 や
   // 「取消も約定もできない注文」に化けるので、移行の側で衝突しない id を振り直す。
-  // これは壊れた v3 の自動修復とは別で、積み直しを決める移行そのものの一部である。
+  // これは壊れた状態の自動修復とは別で、積み直しを決める移行そのものの一部である。
   it("移行は重複した注文 id を振り直す（openOrders 同士も history との衝突も）", async () => {
     const dup = {
       ...V2_STATE,
@@ -624,8 +842,8 @@ describe("状態の移行", () => {
 
     // 先に積まれる openOrders が id を保つ（生きている注文の id は取消に使うため）。
     expect(r.data.orders.map((o) => [o.id, o.status, o.price])).toEqual([
-      ["9", "UNFILLED", 6_000_000],
-      ["1", "UNFILLED", 7_000_000],
+      ["9", "UNFILLED", "6000000"],
+      ["1", "UNFILLED", "7000000"],
       ["2", "FULLY_FILLED", null],
     ]);
     // trade は振り直した後の注文を指す（不変量 5 の孤児 trade にしない）。
@@ -638,10 +856,10 @@ describe("状態の移行", () => {
     expect(warnings).toEqual([]);
     expect(preconditionViolations(r.data)).toEqual([]);
     expect(invariantViolations(r.data)).toEqual([]);
-    const store = await loadOrInitDefault(1_000_000, { path, fillMode: "manual" });
+    const store = await loadOrInitDefault("1000000", { path, fillMode: "manual" });
     expect(store.state()).toEqual(r.data);
 
-    // 書き戻した v3 も読める（移行の出力が自分の検査に落ちない）。
+    // 書き戻した v4 も読める（移行の出力が自分の検査に落ちない）。
     expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
     const second = await loadState(path, { logger });
     expect(second.success).toBe(true);
@@ -691,7 +909,7 @@ describe("状態の移行", () => {
   });
 
   // id の重複以外の前提の破れは移行では直せない（数量を書き換えるのは変換ではなく修復）。
-  // 不変量と同じく warn で起動し、v3 として書き戻された後は fail-closed にかかる。
+  // 不変量と同じく warn で起動し、v4 として書き戻された後は fail-closed にかかる。
   it("移行の結果が前提を破るときは warn を出して起動する", async () => {
     const zeroAmount = {
       ...V2_STATE,
@@ -714,7 +932,7 @@ describe("状態の移行", () => {
     expect(second.error).toContain("start-amount: order 9 startAmount=0");
   });
 
-  it("v2 の openOrders と history が v3 の orders / trades になる", async () => {
+  it("v2 の openOrders と history が v4 の orders / trades になる", async () => {
     await writeFile(path, `${JSON.stringify(V2_STATE, null, 2)}\n`, "utf-8");
     const r = await loadState(path);
     if (!r.success || !r.data) throw new Error("移行に失敗した");
@@ -749,13 +967,10 @@ describe("saveState", () => {
   });
 
   // JSON は NaN と Infinity を null と書く。書いてしまうと、次の起動で読めないファイルが残る。
+  // 数量は文字列なので、数で持つのは採番だけ。
   it.each([
-    ["NaN の残高", buildState({ balances: { jpy: Number.NaN } })],
-    ["Infinity の残高", buildState({ balances: { jpy: Number.POSITIVE_INFINITY } })],
-    [
-      "Infinity の約定代金",
-      buildState({ orders: [buildOrder({ executedNotional: Number.POSITIVE_INFINITY })] }),
-    ],
+    ["NaN の採番", buildState({ nextOrderSeq: Number.NaN })],
+    ["Infinity の採番", buildState({ nextTradeSeq: Number.POSITIVE_INFINITY })],
   ])("%s を含む状態は書かずに失敗を返し、前のファイルを残す", async (_name, broken) => {
     const good = buildState({ balances: { jpy: 123 } });
     expect(await saveState(path, good)).toEqual({ success: true, data: true });
@@ -765,7 +980,7 @@ describe("saveState", () => {
     expect(r.error).toContain("non-finite");
     expect(await loadState(path)).toMatchObject({
       success: true,
-      data: { balances: { jpy: 123 } },
+      data: { balances: { jpy: "123" } },
     });
     // 一時ファイルも残さない。
     expect(await readdir(join(dir, "nested"))).toEqual(["state.json"]);

@@ -36,7 +36,7 @@ function withLimitBuy(base: PaperState = buildState()) {
   return must(
     placeOrder(
       base,
-      { pair: "btc_jpy", side: "buy", type: "limit", amount: 0.001, price: 5_000_000 },
+      { pair: "btc_jpy", side: "buy", type: "limit", amount: "0.001", price: "5000000" },
       T,
       undefined,
       FEE,
@@ -73,7 +73,7 @@ describe("stateChangeMessages: 注文", () => {
 
   it("部分約定は spot_order（PARTIALLY_FILLED）と spot_trade と資産。注文 → 約定 → 資産の順", () => {
     const { state: prev, order } = withLimitBuy();
-    const { state: next, trade } = must(fillOrder(prev, order.id, 5_000_000, 0.0004, T1, FEE));
+    const { state: next, trade } = must(fillOrder(prev, order.id, "5000000", "0.0004", T1, FEE));
     const ms = stateChangeMessages(prev, next, OPTS);
     expect(methods(ms)).toEqual(["spot_order", "spot_trade", "asset_update", "asset_update"]);
 
@@ -97,9 +97,9 @@ describe("stateChangeMessages: 注文", () => {
     const { state: next } = must(
       placeOrder(
         prev,
-        { pair: "btc_jpy", side: "buy", type: "market", amount: 0.001 },
+        { pair: "btc_jpy", side: "buy", type: "market", amount: "0.001" },
         T,
-        5_000_000,
+        "5000000",
         FEE,
       ),
     );
@@ -148,7 +148,7 @@ describe("stateChangeMessages: 注文", () => {
       trades: [buildTrade({ tradeId: "1", orderId: "1", executedAt: T2 })],
     });
     // 過去の足を流し直すと、後から記録した約定の時刻のほうが早くなる。
-    const { state: next } = must(fillOrder(prev, "1", 5_000_000, 0.001, T1, FEE));
+    const { state: next } = must(fillOrder(prev, "1", "5000000", "0.001", T1, FEE));
     const o = params(stateChangeMessages(prev, next, OPTS)[0]);
     expect(o.status).toBe("FULLY_FILLED");
     expect(o.executed_at).toBe(Date.parse(T2));
@@ -168,7 +168,7 @@ describe("stateChangeMessages: 注文", () => {
       orders: [order],
       trades: [buildTrade({ tradeId: "1", orderId: "1", executedAt: "not-a-date" })],
     });
-    const { state: next } = must(fillOrder(prev, "1", 5_000_000, 0.001, T1, FEE));
+    const { state: next } = must(fillOrder(prev, "1", "5000000", "0.001", T1, FEE));
     const o = params(stateChangeMessages(prev, next, OPTS)[0]);
     expect(o.executed_at).toBe(Date.parse(T1));
   });
@@ -191,9 +191,9 @@ describe("stateChangeMessages: 何も流さない差し替え", () => {
     const { state: filled } = must(
       placeOrder(
         buildState(),
-        { pair: "btc_jpy", side: "buy", type: "market", amount: 0.001 },
+        { pair: "btc_jpy", side: "buy", type: "market", amount: "0.001" },
         T,
-        5_000_000,
+        "5000000",
         FEE,
       ),
     );
@@ -237,7 +237,7 @@ describe("stateChangeMessages: 資産", () => {
 
   it("一覧から消えた資産は 0 として送り、もともと 0 だったものは送らない", () => {
     const prev = buildState({ balances: { jpy: 1_000, doge: 5, dust: 0 } });
-    const next = { ...prev, balances: { jpy: 1_000 } };
+    const next = { ...prev, balances: { jpy: "1000" } };
     const ms = stateChangeMessages(prev, next, { feeRate: FEE, assetKeys: "snake" });
     expect(ms.map((m) => params(m))).toEqual([
       {
@@ -258,9 +258,9 @@ describe("stateChangeMessages: メッセージの形", () => {
     const { state: next } = must(
       placeOrder(
         prev,
-        { pair: "btc_jpy", side: "buy", type: "market", amount: 0.001 },
+        { pair: "btc_jpy", side: "buy", type: "market", amount: "0.001" },
         T,
-        5_000_000,
+        "5000000",
         FEE,
       ),
     );

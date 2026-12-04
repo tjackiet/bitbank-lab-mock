@@ -4,7 +4,7 @@ import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadState } from "../../src/engine/persist.ts";
-import { activeOrders, type OrderRecord, type OrderStatus } from "../../src/engine/state.ts";
+import { activeOrders, type OrderStatus } from "../../src/engine/state.ts";
 import { controlRoutes, controlTokenHeader } from "../../src/routes/control.ts";
 import type { ClockMode } from "../../src/server/config.ts";
 import { FaultInjector } from "../../src/server/faults.ts";
@@ -12,7 +12,7 @@ import { buildServer } from "../../src/server/http.ts";
 import { SessionStore } from "../../src/store/session.ts";
 import type { PrivateStreamMessage } from "../../src/stream/events.ts";
 import { DEFAULT_HOLD_LIMIT } from "../../src/stream/hub.ts";
-import { buildOrder, buildState, buildTrade } from "../engine/helpers.ts";
+import { buildOrder, buildState, buildTrade, type OrderInput } from "../engine/helpers.ts";
 
 /** src/routes/control.ts の `MAX_CLOCK_AHEAD_MS` と同じ値（実装は export していない）。 */
 const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000;
@@ -291,10 +291,9 @@ describe("/_control routes", () => {
   /**
    * 残量ちょうどの数量指定（`docs/fidelity.md` の「control の fill / tick 検証」節）。
    *
-   * 倍精度の残量は部分約定の後に正確な値からずれる。改訂前は `amount > remaining` と素で
-   * 比べていたので、`0.3` から `0.1` を約定した後の残量 `0.2` を渡すと、倍精度の残量
-   * `0.19999999999999998` より大きいとして断られていた。大きな数量ではずれが `1e-12` を
-   * 超え（`9000.3 − 0.1 = 9000.199999999999`）、`fillOrder` の全約定のクランプにも届かない。
+   * 倍精度で計算すると `0.3 − 0.1` は `0.19999999999999998`、`9000.3 − 0.1` は
+   * `9000.199999999999` になり、残量ちょうどの `0.2` / `9000.2` が残量超過に見える。
+   * 数量は 10 進の文字列で正確に持つので、残量はちょうどの値になる。
    */
   it.each([
     { start: 0.3, first: 0.1, rest: 0.2, restText: "0.2000" },
@@ -322,7 +321,7 @@ describe("/_control routes", () => {
     expect(body.order.status).toBe("FULLY_FILLED");
     expect(body.order.remaining_amount).toBe("0.0000");
     expect(body.trade.amount).toBe(c.restText);
-    expect(store.state().orders[0]?.executedAmount).toBe(c.start);
+    expect(store.state().orders[0]?.executedAmount).toBe(String(c.start));
   });
 
   // 格子の上で 1 単位でも多ければ、従来どおり残量超過として断る（状態は変えない）。
@@ -361,19 +360,17 @@ describe("/_control routes", () => {
     expect(store.state().trades).toHaveLength(0);
   });
 
-  // 発注数量 1e15 の付近では倍精度の 1 ulp が 0.125 なので、0.0001 を約定済み数量に足しても
-  // 値が変わらない。受け付けると、残量が減らないまま残高だけが動く（`docs/fidelity.md` の
-  // 「control の fill / tick 検証」節）。
-  it("returns 400 when the order cannot register a partial fill", async () => {
-    // 999999999999999.875。リテラルで書くと lint が桁落ちとみなすので、差で作る。
-    const executed = 1e15 - 0.125;
+  // 倍精度では発注数量 1e15 の付近の 1 ulp が 0.125 で、0.0001 を約定済み数量に足しても
+  // 値が変わらなかった。数量は正確に持つので、上限付近でも最小単位の部分約定が残量に反映される。
+  it("上限付近の注文でも最小単位の部分約定を反映する", async () => {
+    const executed = "999999999999999.875";
     const state = buildState({
-      balances: { jpy: executed, btc: 0.125 },
+      balances: { jpy: executed, btc: "0.125" },
       orders: [
         buildOrder({
           side: "sell",
           price: 1,
-          startAmount: 1e15,
+          startAmount: "1000000000000000",
           executedAmount: executed,
           executedNotional: executed,
           status: "PARTIALLY_FILLED",
@@ -387,14 +384,15 @@ describe("/_control routes", () => {
       url: "/_control/orders/1/fill",
       payload: { amount: 0.0001 },
     });
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toEqual({ error: "INVALID_AMOUNT", remaining: 0.125 });
-    expect(store.state()).toEqual(state);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().order.remaining_amount).toBe("0.1249");
+    expect(store.state().balances.btc).toBe("0.1249");
+    expect(store.state().orders[0]?.executedAmount).toBe("999999999999999.8751");
 
     // 残量すべてなら約定し、btc の残高は 0 になる。
     const all = await fastify.inject({ method: "POST", url: "/_control/orders/1/fill" });
     expect(all.statusCode).toBe(200);
-    expect(store.state().balances.btc).toBe(0);
+    expect(store.state().balances.btc).toBe("0");
     expect(store.state().orders[0]?.status).toBe("FULLY_FILLED");
   });
 
@@ -481,7 +479,20 @@ describe("/_control routes", () => {
       payload: { price: "4900000", amount: "0.0005" },
     });
     expect(res.statusCode).toBe(200);
-    expect(store.state().trades).toMatchObject([{ price: 4_900_000, amount: 0.0005 }]);
+    expect(store.state().trades).toMatchObject([{ price: "4900000", amount: "0.0005" }]);
+  });
+
+  // 0.0001 + 0.0002 は倍精度で 0.00030000000000000003。価格も数量も桁の格子点へ寄せて約定する。
+  it("fill は倍精度の誤差を含む price と amount を桁へ寄せる", async () => {
+    const { fastify, store } = await setup();
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/orders/1/fill",
+      payload: { price: "4899999.999999999", amount: 0.0001 + 0.0002 },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(store.state().trades).toMatchObject([{ price: "4900000", amount: "0.0003" }]);
+    expect(store.state().orders[0]?.executedAmount).toBe("0.0003");
   });
 
   it("returns 400 when price is not a finite positive number", async () => {
@@ -554,7 +565,7 @@ describe("/_control routes", () => {
      * （`REJECTED` の約定量は 0）のためで、終端の 4 状態は不変量 4（終端は以後変わらない）の
      * ため。`REJECTED` 自身も 2 度目は断る。
      */
-    it.each<[OrderStatus, Partial<OrderRecord>]>([
+    it.each<[OrderStatus, OrderInput]>([
       ["PARTIALLY_FILLED", { executedAmount: 0.0004, executedNotional: 2_000 }],
       ["FULLY_FILLED", { executedAmount: 0.001, executedNotional: 5_000 }],
       ["CANCELED_UNFILLED", { canceledAt: "2026-01-01T00:01:00.000Z" }],
@@ -1045,7 +1056,7 @@ describe("/_control routes", () => {
     const body = res.json() as { lastTickAt: string; previousLastTickAt: string };
     expect(Math.abs(Date.parse(body.lastTickAt) - Date.now())).toBeLessThan(60_000);
     expect(body.previousLastTickAt).not.toBe(body.lastTickAt);
-    expect(store.state().balances).toEqual({ jpy: 9_000_000, btc: 0.5 });
+    expect(store.state().balances).toEqual({ jpy: "9000000", btc: "0.5" });
     expect(store.state().trades).toEqual([trade]);
     expect(activeOrders(store.state())).toHaveLength(1);
     // 戻した後は tick が通る。
@@ -1224,12 +1235,12 @@ describe("/_control routes", () => {
     });
 
     expect(res.statusCode).toBe(200);
-    const body = res.json() as { initialJpy: number; balances: Record<string, number> };
-    expect(body.initialJpy).toBe(0);
-    expect(body.balances).toEqual({ jpy: 0, btc: 0 });
+    const body = res.json() as { initialJpy: string; balances: Record<string, string> };
+    expect(body.initialJpy).toBe("0");
+    expect(body.balances).toEqual({ jpy: "0", btc: "0" });
     // 応答だけでなく、書き込まれた状態も 0 になっていること。
-    expect(store.state().initialJpy).toBe(0);
-    expect(store.state().balances).toEqual({ jpy: 0, btc: 0 });
+    expect(store.state().initialJpy).toBe("0");
+    expect(store.state().balances).toEqual({ jpy: "0", btc: "0" });
   });
 
   it.each([
@@ -1256,12 +1267,54 @@ describe("/_control routes", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json() as {
       orders: unknown[];
-      balances: { jpy: number; btc: number };
-      initialJpy: number;
+      balances: { jpy: string; btc: string };
+      initialJpy: string;
     };
     expect(body.orders).toEqual([]);
-    expect(body.balances).toEqual({ jpy: 50_000, btc: 1 });
-    expect(body.initialJpy).toBe(50_000);
+    expect(body.balances).toEqual({ jpy: "50000", btc: "1" });
+    expect(body.initialJpy).toBe("50000");
+  });
+
+  it("reset は 10 進表記の文字列を受け付け、末尾の 0 を除いて持つ", async () => {
+    const { fastify, store } = await setup();
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/reset",
+      payload: { initialJpy: "123.45", balances: { jpy: "123.450000", btc: "0.0000000001" } },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({
+      version: 4,
+      initialJpy: "123.45",
+      balances: { jpy: "123.45", btc: "0.0000000001" },
+    });
+    expect(store.state().balances).toEqual({ jpy: "123.45", btc: "0.0000000001" });
+  });
+
+  // 倍精度で送った 0.1 + 0.2 は 0.30000000000000004 になる。残高の桁の格子点へ寄せる。
+  it("reset は倍精度の誤差を残高の桁へ寄せる", async () => {
+    const { fastify, store } = await setup();
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/reset",
+      payload: { balances: { jpy: 0, btc: 0.1 + 0.2 } },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(store.state().balances).toEqual({ jpy: "0", btc: "0.3" });
+  });
+
+  it.each([
+    ["jpy が小数 9 桁", { balances: { jpy: "0.123456789" } }],
+    ["btc が小数 11 桁", { balances: { btc: "0.12345678901" } }],
+    ["initialJpy が小数 9 桁", { initialJpy: 0.123456789 }],
+    ["最小単位に満たない 0 でない値", { balances: { btc: "0.00000000001" } }],
+  ])("reset は残高の桁に収まらない値（%s）を 400 で断り、状態を変えない", async (_l, payload) => {
+    const { fastify, store } = await setup();
+    const before = JSON.stringify(store.state());
+    const res = await fastify.inject({ method: "POST", url: "/_control/reset", payload });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "INVALID_BALANCES" });
+    expect(JSON.stringify(store.state())).toBe(before);
   });
 });
 
@@ -2397,7 +2450,7 @@ describe("/_control/ の数量・価格・残高の上限", () => {
         payload: { initialJpy: 1e15, balances: { jpy: 1e15 } },
       });
       expect(res.statusCode).toBe(200);
-      expect(store.state().balances).toEqual({ jpy: 1e15 });
+      expect(store.state().balances).toEqual({ jpy: "1000000000000000" });
     } finally {
       await fastify.close();
     }

@@ -1,13 +1,19 @@
 import { z } from "zod";
-import { parseDecimalNumber } from "../engine/precision.ts";
+import { parseDecimalParts } from "../engine/decimal.ts";
+import { decimalInputText } from "../engine/precision.ts";
 
-/** z.coerce.number() は使わない。true や [0.5] まで数として受けてしまう。 */
-const bodyNumber = z.preprocess(parseDecimalNumber, z.number().finite());
+/** 10 進の表記のまま渡し、桁へ寄せるのはルートに任せる。z.coerce.number() は true や [0.5] まで数として受けてしまう。 */
+const bodyDecimal = z.preprocess((v) => decimalInputText(v) ?? Number.NaN, z.string());
 /** null と空文字は未指定として扱う（isMissing() と同じ線引き）。 */
 const optionalPrice = z.preprocess(
   (v) => (v === null || v === "" ? undefined : v),
-  bodyNumber.optional(),
+  bodyDecimal.optional(),
 );
+
+function isPositiveText(text: string): boolean {
+  const parts = parseDecimalParts(text);
+  return parts !== null && !parts.negative && parts.digits !== "";
+}
 const idValue = z.union([z.number(), z.string().min(1)]);
 
 /** trim() して空なら NaN にする。z.coerce.number() は空文字や空白だけの値を 0 と読むため。 */
@@ -25,7 +31,7 @@ const queryCount = queryNum.pipe(
 
 export const CreateOrderRequestSchema = z.object({
   pair: z.string().min(1),
-  amount: bodyNumber.refine((n) => n > 0, "amount must be > 0"),
+  amount: bodyDecimal.refine(isPositiveText, "amount must be > 0"),
   price: optionalPrice,
   side: z.enum(["buy", "sell"]),
   type: z.enum(["market", "limit"]),

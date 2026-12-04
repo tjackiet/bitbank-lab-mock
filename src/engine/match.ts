@@ -1,5 +1,6 @@
 import type { Candle } from "./candles.ts";
 import { isValidCandle } from "./candles.ts";
+import { toUnits, unitsFromNumber } from "./decimal.ts";
 import {
   DEFAULT_TAKER_FEE_RATE,
   isActive,
@@ -93,8 +94,9 @@ export function runTick(state: PaperState, opts: RunTickOptions): Result<RunTick
       (o) =>
         isActive(o) && (!pair || o.pair === pair) && Date.parse(o.orderedAt) <= candle.timestamp,
     );
+    const range = { low: unitsFromNumber(candle.low), high: unitsFromNumber(candle.high) };
     for (const o of orders) {
-      if (!matches(o, candle)) continue;
+      if (!matches(o, range)) continue;
       const r = applyFill(working, o.id, candle, feeRate);
       if (!r.success) return { success: false, error: r.error };
       working = r.data.state;
@@ -106,7 +108,9 @@ export function runTick(state: PaperState, opts: RunTickOptions): Result<RunTick
   return { success: true, data: { state: working, filled, lastTickAt: newLastTickAt } };
 }
 
-function matches(order: OrderRecord, candle: Candle): boolean {
+/** 足の値は倍精度なので、それを表す最短の 10 進（String(n)）として注文価格と比べる。 */
+function matches(order: OrderRecord, range: { low: bigint; high: bigint }): boolean {
   if (order.price == null) return false;
-  return order.side === "buy" ? candle.low <= order.price : candle.high >= order.price;
+  const price = toUnits(order.price);
+  return order.side === "buy" ? range.low <= price : range.high >= price;
 }

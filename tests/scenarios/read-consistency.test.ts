@@ -7,25 +7,21 @@ import { buildState } from "../engine/helpers.ts";
 import { fcParams } from "../fc-params.ts";
 import { buildTestServer } from "../routes/helpers.ts";
 import {
-  closeTo,
+  divRoundHalfUp,
   formatDec,
   fromScaled,
   mul,
   parseDec,
   toNumber,
+  toPlain,
   type Units,
 } from "./exact-decimal.ts";
 import {
-  acceptableAveragePrices,
-  acceptableAverages,
-  assetDigits,
   ExactModel,
   expectedAssetAmounts,
   expectedOrder,
   expectedTrade,
-  feeRounding,
   isActiveStatus,
-  KNOWN_BUGS,
   type ModelOrder,
   type ModelTrade,
   PAIR_SPECS,
@@ -42,7 +38,7 @@ import {
  * `GET /v1/user/spot/trade_history`）と `GET /_control/state` で、各ステップの後に次を見る。
  *
  * 1. **状態と食い違わない**: `/_control/state` の注文・約定・残高が、テスト側の正確なモデル
- *    （`read-model.ts`）と一致する（状態は倍精度なので許容幅つき）
+ *    （`read-model.ts`）と、10 進の文字列として完全に一致する
  * 2. **口どうしで食い違わない**: 同じ注文を `GET order`・`orders_info`・`active_orders` と、
  *    その注文を変えた操作の応答で見て、同じオブジェクトが返る
  * 3. **数値が約束どおり**: 応答の文字列が、モデルから `docs/fidelity.md` の桁・丸めの約束で
@@ -67,10 +63,8 @@ const REAL_NOW = Date.parse("2026-06-01T00:00:00.000Z");
 /**
  * 操作の大きさ。
  *
- * **jpy の残高・ロック額が 1,000 万円を超えない範囲に絞っている。** 1,000 万円以上で小数 8 桁
- * まで値を持つ金額は有効数字が 15 桁を超え、`GET /v1/user/assets` の切り捨てが 1 単位
- * ずれることがある（数値の正確さのテストが別に扱う）。ここでの狙いは口どうし・状態との
- * 整合なので、その境界には踏み込まない。
+ * jpy の残高・ロック額は 1,000 万円を超えない範囲に収まる。大きな値の正確さは数値の正確さの
+ * テスト（`numeric-precision.test.ts`）が見る。
  *
  * 上限の見積もり: `/_control/` の約定は指値より最大 10% 有利な価格で起こすので、約定価格は
  * btc で 360 万〜550 万円、xrp で 45〜165 円に収まる。初期の資産は jpy ≤ 200 万円、
@@ -175,7 +169,7 @@ async function startHarness(init: {
   };
   const state: PaperState = buildState({
     initialJpy: init.jpy,
-    balances: Object.fromEntries(Object.entries(balances).map(([k, v]) => [k, toNumber(v)])),
+    balances: Object.fromEntries(Object.entries(balances).map(([k, v]) => [k, toPlain(v)])),
     lastTickAt: new Date(START).toISOString(),
   });
   const marketPrice = new Map<string, Units>();
@@ -231,49 +225,26 @@ function errBody(code: number) {
   return { success: 0, data: { code } };
 }
 
-/**
- * 平均約定価格は `acceptableAveragePrices()` が受ける値のどれか（原則は四捨五入の 1 つだけで、
- * ちょうど半分と、倍精度で半分と区別できない帯だけ隣も受ける）。**それ以外のフィールドは
- * 完全に一致**させる。
- */
+/** 注文オブジェクトは全フィールドを完全に一致させる。 */
 function orderMatches(actual: unknown, m: ModelOrder): void {
-  const expected = expectedOrder(m);
-  const a = actual as Json;
-  if (acceptableAveragePrices(m).includes(a?.average_price as string)) {
-    expected.average_price = a.average_price;
-  }
-  expect(a, `order ${m.id}`).toEqual(expected);
+  expect(actual, `order ${m.id}`).toEqual(expectedOrder(m));
 }
 
 /**
  * 状態を変えた操作の応答が返した注文を、モデルと照合したうえで覚えておく。次の `checkAll()` が
- * 同じ注文の単一照会と**同じオブジェクト**であることを見る（許容した不具合があっても、
- * 操作の応答と直後の照会で値が割れていれば落とす）。
+ * 同じ注文の単一照会と**同じオブジェクト**であることを見る。
  */
 function recordOrder(h: Harness, actual: unknown, m: ModelOrder): void {
   orderMatches(actual, m);
   h.mutated.set(m.id, actual);
 }
 
-/**
- * 手数料（`fee_amount_quote`）は 4 桁の最近接へ丸める。ちょうど半分のときの向きは決めて
- * いない（`docs/fidelity.md` の「約定の固定フィールド」節）ので、そのときだけ両側を受ける。
- */
+/** 約定オブジェクトは全フィールドを完全に一致させる（手数料は 4 桁へ四捨五入）。 */
 function tradeMatches(actual: unknown, t: ModelTrade): void {
-  const expected = expectedTrade(t);
-  const a = actual as Json;
-  const fee = feeRounding(t.fee);
-  if (fee.half && a?.fee_amount_quote === fee.down) {
-    expected.fee_amount_quote = fee.down;
-    expected.fee_occurred_amount_quote = fee.down;
-  }
-  expect(a, `trade ${t.id}`).toEqual(expected);
+  expect(actual, `trade ${t.id}`).toEqual(expectedTrade(t));
 }
 
-/**
- * 資産 1 つの金額 3 つ。`free = onhand − locked` は応答の文字列どうしで常に正確に見る。
- * `KNOWN_BUGS.assetTruncationOffByOne` の間だけ、onhand と locked の 1 単位のずれを許す。
- */
+/** 資産 1 つの金額 3 つ。`free = onhand − locked` は応答の文字列どうしでも正確に見る。 */
 function assetMatches(a: Json, m: ExactModel): void {
   const asset = a.asset as string;
   const expected = expectedAssetAmounts(m, asset);
@@ -281,25 +252,6 @@ function assetMatches(a: Json, m: ExactModel): void {
   expect(parseDec(actual.free as string), `free ${asset}`).toBe(
     parseDec(actual.onhand as string) - parseDec(actual.locked as string),
   );
-  if (KNOWN_BUGS.assetTruncationOffByOne) {
-    const digits = assetDigits(asset);
-    const step = fromScaled(1n, digits);
-    // 正確な値が 0 のとき（残高もロックも無い）は倍精度のずれが起きないので、許さない。
-    const exact = { onhand: m.balance(asset), locked: m.locked(asset) };
-    for (const key of ["onhand", "locked"] as const) {
-      const want = parseDec(expected[`${key}_amount`]);
-      const got = parseDec(actual[key] as string);
-      if (exact[key] !== 0n && (got - want === step || want - got === step)) {
-        // 受けるのは値だけで、文字列は表示桁で組み立て直す（桁の数の誤りは通さない）。
-        expected[`${key}_amount`] = formatDec(got, digits);
-      }
-    }
-    // free は受けた onhand と locked の差を、表示桁で組み立て直す（桁の数も見る）。
-    expected.free_amount = formatDec(
-      parseDec(expected.onhand_amount) - parseDec(expected.locked_amount),
-      digits,
-    );
-  }
   expect(actual, `asset ${asset}`).toEqual({
     onhand: expected.onhand_amount,
     locked: expected.locked_amount,
@@ -337,12 +289,6 @@ async function runOp(h: Harness, op: Op): Promise<void> {
         expect(res.body, `need ${toNumber(need.units)} ${need.asset}`).toEqual(errBody(60001));
         return;
       }
-      // `docs/fidelity.md` の「ロック額」節: 10 進でちょうど等しい残高は、倍精度の要求額が 1 ulp
-      // 大きくなって `60001` で断られることがある（記録した挙動）。そのときはモックも置かない。
-      if (need.units === available && res.body.success === 0) {
-        expect(res.body).toEqual(errBody(60001));
-        return;
-      }
       const order = m.place(op.pair, op.side, type, amount, price);
       expect(res.body.success, JSON.stringify(res.body)).toBe(1);
       recordOrder(h, res.body.data, order);
@@ -356,13 +302,12 @@ async function runOp(h: Harness, op: Op): Promise<void> {
       const unit = fromScaled(1n, spec.amountDigits);
       const body: Json = {};
       let amount = remaining;
-      // 部分約定は残量より 1 単位以上少なくする。全約定は `amount` を省くか、残量ちょうどを
-      // 渡す（後者は `KNOWN_BUGS.fillExactRemainingRejected` の間は省く側へ寄せる）。
+      // 部分約定は残量より 1 単位以上少なくする。全約定は `amount` を省くか、残量ちょうどを渡す。
       if (op.mode === "partial" && remaining > unit) {
         const units = remaining / unit;
         amount = (1n + (BigInt(op.part) % (units - 1n))) * unit;
         body.amount = formatDec(amount, spec.amountDigits);
-      } else if (op.mode === "explicit" && !KNOWN_BUGS.fillExactRemainingRejected) {
+      } else if (op.mode === "explicit") {
         body.amount = formatDec(remaining, spec.amountDigits);
       }
       let price = target.price as Units;
@@ -495,7 +440,7 @@ function terminalCancelCode(o: ModelOrder): number | null {
 async function checkAll(h: Harness): Promise<void> {
   const m = h.model;
 
-  // 1. 状態（`GET /_control/state`）とモデル。状態は倍精度なので許容幅つきで比べる。
+  // 1. 状態（`GET /_control/state`）とモデル。数量は 10 進の文字列として完全に一致させる。
   const state = (await call(h, "GET", "/_control/state")).body as unknown as PaperState;
   expect(state.lastTickAt).toBe(new Date(m.clock).toISOString());
   expect(state.orders.map((o) => o.id)).toEqual(m.orders.map((o) => o.id));
@@ -507,11 +452,10 @@ async function checkAll(h: Harness): Promise<void> {
       o.type,
       o.status,
     ]);
-    expect(closeTo(s.startAmount, o.start), `startAmount ${o.id}`).toBe(true);
-    expect(closeTo(s.executedAmount, o.executed), `executedAmount ${o.id}`).toBe(true);
-    expect(closeTo(s.executedNotional, o.notional), `executedNotional ${o.id}`).toBe(true);
-    if (o.price === null) expect(s.price).toBeNull();
-    else expect(closeTo(s.price as number, o.price), `price ${o.id}`).toBe(true);
+    expect(s.startAmount, `startAmount ${o.id}`).toBe(toPlain(o.start));
+    expect(s.executedAmount, `executedAmount ${o.id}`).toBe(toPlain(o.executed));
+    expect(s.executedNotional, `executedNotional ${o.id}`).toBe(toPlain(o.notional));
+    expect(s.price, `price ${o.id}`).toBe(o.price === null ? null : toPlain(o.price));
     expect(Date.parse(s.orderedAt)).toBe(o.orderedAt);
     expect(s.canceledAt === null ? null : Date.parse(s.canceledAt)).toBe(o.canceledAt);
   });
@@ -520,14 +464,14 @@ async function checkAll(h: Harness): Promise<void> {
   );
   state.trades.forEach((s, i) => {
     const t = m.trades[i];
-    expect(closeTo(s.amount, t.amount), `trade amount ${t.id}`).toBe(true);
-    expect(closeTo(s.price, t.price), `trade price ${t.id}`).toBe(true);
-    expect(closeTo(s.feeQuote, t.fee), `trade fee ${t.id}`).toBe(true);
+    expect(s.amount, `trade amount ${t.id}`).toBe(toPlain(t.amount));
+    expect(s.price, `trade price ${t.id}`).toBe(toPlain(t.price));
+    expect(s.feeQuote, `trade fee ${t.id}`).toBe(toPlain(t.fee));
     expect(Date.parse(s.executedAt)).toBe(t.executedAt);
   });
   const assets = new Set([...Object.keys(state.balances), ...m.balances.keys()]);
   for (const a of assets) {
-    expect(closeTo(state.balances[a] ?? 0, m.balance(a)), `balance ${a}`).toBe(true);
+    expect(state.balances[a] ?? "0", `balance ${a}`).toBe(toPlain(m.balance(a)));
   }
 
   // 2. 単一照会。全注文を引き、以後の口はこの応答と同じオブジェクトを返すことを見る。
@@ -603,11 +547,10 @@ async function checkAll(h: Harness): Promise<void> {
         0n,
       );
       const digits = PAIR_SPECS[o.pair].priceDigits;
-      // `orderMatches` と同じ扱い（`acceptableAverages()`）。文字列で比べ、桁の誤りも通さない。
-      const accepted = acceptableAverages(notional, executed, digits).map((u) =>
-        formatDec(u, digits),
+      // 文字列で比べ、桁の誤りも通さない。
+      expect(rest.average_price, `avg ${o.id}`).toBe(
+        formatDec(divRoundHalfUp(notional, executed, digits), digits),
       );
-      expect(accepted, `avg ${o.id}`).toContain(rest.average_price);
     } else {
       expect(rest.average_price).toBe("0");
     }

@@ -16,7 +16,7 @@ import { acquireStateLock, StateLockedError } from "./store/lock.ts";
 import { loadOrInitDefault } from "./store/session.ts";
 
 const DEFAULT_PORT = 14000;
-const DEFAULT_INITIAL_JPY = 1_000_000;
+const DEFAULT_INITIAL_JPY = "1000000";
 
 /** 読めない指定は既定へ落とさずエラーにする。黙って別のポートで起動させない。 */
 function parsePort(argv: string[]): number | { error: string } {

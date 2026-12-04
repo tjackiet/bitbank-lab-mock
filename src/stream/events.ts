@@ -109,7 +109,7 @@ function assetMessages(
   }
   // prev の一覧にだけある資産は一覧から外れたので、0 として送る。
   for (const old of before.values()) {
-    const now = formatAssetUpdate(formatAsset(old.asset, 0, 0), opts.assetKeys);
+    const now = formatAssetUpdate(formatAsset(old.asset, "0", "0"), opts.assetKeys);
     if (sameJson(formatAssetUpdate(old, opts.assetKeys), now)) continue;
     out.push(message("asset_update", now));
   }

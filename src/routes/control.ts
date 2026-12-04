@@ -1,8 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { type Candle, isValidCandle, isValidCandleTimestamp } from "../engine/candles.ts";
+import { type Decimal, toUnits } from "../engine/decimal.ts";
 import { MAX_LOOKBACK_MS, ONE_MIN_MS, runTick } from "../engine/match.ts";
-import { fitsDigits, parseDecimalNumber, precisionOf } from "../engine/precision.ts";
+import {
+  balanceDigitsOf,
+  decimalInputText,
+  parseDecimalNumber,
+  precisionOf,
+  snapToDigits,
+} from "../engine/precision.ts";
 import {
   freshState,
   isActive,
@@ -11,7 +18,7 @@ import {
   pairAssets,
   remainingOf,
 } from "../engine/state.ts";
-import { fillOrder, MAX_QUANTITY, rejectOrder } from "../engine/transitions.ts";
+import { fillOrder, MAX_QUANTITY_UNITS, rejectOrder } from "../engine/transitions.ts";
 import type { FaultInjector } from "../server/faults.ts";
 import { hasForeignOrigin, isLoopbackHost } from "../server/origin.ts";
 import { formatOrder, formatTrade } from "./format.ts";
@@ -107,6 +114,22 @@ function virtualTickBounds(virtualNowMs: number): TickBounds {
   };
 }
 
+/** 数値か 10 進表記の文字列を、残高の桁の格子点へ寄せる。0 以上 MAX_QUANTITY 以下でなければ null。 */
+function balanceInput(v: unknown, asset: string): Decimal | null {
+  const text = decimalInputText(v);
+  const snapped = text === null ? null : snapToDigits(text, balanceDigitsOf(asset));
+  if (snapped === null) return null;
+  const units = toUnits(snapped);
+  return units >= 0n && units <= MAX_QUANTITY_UNITS ? snapped : null;
+}
+
+/** 数値か 10 進表記の文字列を、桁の格子点へ寄せる。0 より大きくなければ null。 */
+function positiveInput(v: unknown, digits: number): Decimal | null {
+  const text = decimalInputText(v);
+  const snapped = text === null ? null : snapToDigits(text, digits);
+  return snapped !== null && toUnits(snapped) > 0n ? snapped : null;
+}
+
 function syntheticCandle(price: number, timestamp: number): Candle {
   return { open: price, high: price, low: price, close: price, vol: 0, timestamp };
 }
@@ -159,34 +182,19 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
     const current = fastify.store.state();
     let initialJpy = current.initialJpy;
     if (body.initialJpy !== undefined) {
-      if (
-        typeof body.initialJpy !== "number" ||
-        !Number.isFinite(body.initialJpy) ||
-        body.initialJpy < 0 ||
-        body.initialJpy > MAX_QUANTITY
-      ) {
-        return reply.code(400).send({ error: "INVALID_BALANCES" });
-      }
-      initialJpy = body.initialJpy;
+      const given = balanceInput(body.initialJpy, "jpy");
+      if (given === null) return reply.code(400).send({ error: "INVALID_BALANCES" });
+      initialJpy = given;
     }
     let next = freshState(initialJpy);
     if (body.balances !== undefined) {
       const given = asRecord(body.balances);
       if (!given) return reply.code(400).send({ error: "INVALID_BALANCES" });
-      const balances: Record<string, number> = {};
+      const balances: Record<string, Decimal> = {};
       for (const [asset, amount] of Object.entries(given)) {
-        if (!PAIR_SEGMENT_RE.test(asset)) {
-          return reply.code(400).send({ error: "INVALID_BALANCES" });
-        }
-        if (
-          typeof amount !== "number" ||
-          !Number.isFinite(amount) ||
-          amount < 0 ||
-          amount > MAX_QUANTITY
-        ) {
-          return reply.code(400).send({ error: "INVALID_BALANCES" });
-        }
-        balances[asset] = amount;
+        const value = PAIR_SEGMENT_RE.test(asset) ? balanceInput(amount, asset) : null;
+        if (value === null) return reply.code(400).send({ error: "INVALID_BALANCES" });
+        balances[asset] = value;
       }
       next = { ...next, balances };
     }
@@ -333,34 +341,20 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
     const body = request.body === undefined ? {} : asRecord(request.body);
     if (!body) return reply.code(400).send({ error: "INVALID_BODY" });
 
-    const remaining = remainingOf(order);
+    // 残量は桁の格子に載っているので、寄せた数量とそのまま比べる。応答では数値で返す。
+    const remaining = Number(remainingOf(order));
     const digits = precisionOf(order.pair);
-    const price = body.price === undefined ? order.price : parseDecimalNumber(body.price);
-    if (price == null || !Number.isFinite(price) || price <= 0) {
-      return reply.code(400).send({ error: "INVALID_PRICE" });
-    }
-    if (body.price !== undefined && !fitsDigits(price, digits.priceDigits)) {
-      return reply.code(400).send({ error: "INVALID_PRICE" });
-    }
+    const price =
+      body.price === undefined ? order.price : positiveInput(body.price, digits.priceDigits);
+    if (price === null) return reply.code(400).send({ error: "INVALID_PRICE" });
 
-    let amount = remaining;
+    let amount = remainingOf(order);
     if (body.amount !== undefined) {
-      const requested = parseDecimalNumber(body.amount);
-      if (!Number.isFinite(requested) || requested <= 0) {
+      const requested = positiveInput(body.amount, digits.amountDigits);
+      if (requested === null || toUnits(requested) > toUnits(amount)) {
         return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
       }
-      if (!fitsDigits(requested, digits.amountDigits)) {
-        return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
-      }
-      // 部分約定を重ねた倍精度の残量は格子からずれるので、半単位より近ければ残量ちょうどとみなす。
-      const halfUnit = 0.5 * 10 ** -digits.amountDigits;
-      if (Math.abs(requested - remaining) < halfUnit) {
-        amount = remaining;
-      } else if (requested > remaining) {
-        return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
-      } else {
-        amount = requested;
-      }
+      amount = requested;
     }
 
     const before = store.state();

@@ -1,5 +1,13 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import {
+  add,
+  decimalFromUnitsOf,
+  mul,
+  sub,
+  toUnits,
+  truncateToUnitsOf,
+} from "../../src/engine/decimal.ts";
 import { invariantViolations, preconditionViolations } from "../../src/engine/invariants.ts";
 import {
   activeOrders,
@@ -11,46 +19,34 @@ import {
   remainingOf,
 } from "../../src/engine/state.ts";
 import { cancelOrder, fillOrder, placeOrder, rejectOrder } from "../../src/engine/transitions.ts";
-import { buildOrder, buildState, buildTrade } from "./helpers.ts";
+import { buildOrder, buildState, buildTrade, dec } from "./helpers.ts";
 
 const NOW = "2026-01-01T00:00:00.000Z";
 
-/**
- * 発注する数量。小さい側（`0.001` 付近）と、不変量 5 の境界を跨ぐ大きい側（`8192` 以上）の
- * 両方を出す。
- *
- * 旧範囲は `0.001`〜`0.006` で、`fillOrder` の全約定クランプが作る 1 ulp のずれが不変量 5 の
- * 許容差に埋もれてしまい、この操作列では違反を再現できなかった（`8192` 以上で 1 ulp が
- * `1e-12` を超える）。桁 4 の格子へ丸めるのは互換ルートの `fitsDigits` と揃えるため。
- */
-function randomAmount(seed: number, steps: number): number {
+/** 発注する数量。小さい側（`0.001` 付近）と大きい側（`8192` 以上）の両方を、数量 4 桁の格子で出す。 */
+function randomAmount(seed: number, steps: number): string {
   const n = Math.abs(seed) % steps;
-  const base = Math.abs(seed) % 3 === 0 ? 8192.0011 : 0.001;
-  return Math.round((base + n / 10000) * 10000) / 10000;
+  const base = Math.abs(seed) % 3 === 0 ? 81_920_011 : 10;
+  return decimalFromUnitsOf(BigInt(base + n), 4);
+}
+
+/** 残量の (1 + b mod 4) / 4 を数量の格子へ切り捨てる。0 になるなら残量すべて。 */
+function partOf(rem: string, b: number): string {
+  const units = (truncateToUnitsOf(rem, 4) * BigInt(1 + (Math.abs(b) % 4))) / 4n;
+  return units > 0n ? decimalFromUnitsOf(units, 4) : rem;
 }
 
 function applyRandomOp(state: PaperState, kind: number, a: number, b: number): PaperState {
   const at = NOW;
   const feeRate = 0;
   const k = Math.abs(kind) % 5;
-  if (k === 0) {
-    const amount = randomAmount(a, 50);
-    const price = 1000 + (b % 200);
+  if (k === 0 || k === 1) {
+    const amount = randomAmount(a, k === 0 ? 50 : 20);
+    const price = String(1000 + (b % 200));
+    const side = k === 0 ? "buy" : "sell";
     const r = placeOrder(
       state,
-      { pair: "btc_jpy", side: "buy", type: "limit", amount, price },
-      at,
-      undefined,
-      feeRate,
-    );
-    return r.success ? r.data.state : state;
-  }
-  if (k === 1) {
-    const amount = randomAmount(a, 20);
-    const price = 1000 + (b % 200);
-    const r = placeOrder(
-      state,
-      { pair: "btc_jpy", side: "sell", type: "limit", amount, price },
+      { pair: "btc_jpy", side, type: "limit", amount, price },
       at,
       undefined,
       feeRate,
@@ -62,26 +58,13 @@ function applyRandomOp(state: PaperState, kind: number, a: number, b: number): P
   const target = open[Math.abs(a) % open.length];
   if (!target) return state;
   if (k === 2) {
-    // 合計と `executedAmount` がずれる唯一の箇所は `fillOrder` の全約定クランプで、
-    // 踏むのは「部分約定のあとに残量ちょうどを約定させる」経路だけ。毎回 open から
-    // 一様に選ぶと open が増えるぶん同じ注文を続けて引けず、40 操作では滅多に届かない。
-    // `kind` の別の桁（`k` が使うのは 5 で割った余りだけ）で、半分は部分約定済みから選ぶ。
+    // 半分は部分約定済みから選び、部分約定の後に残量を約定させる経路を通す。
     const partial = open.filter((o) => o.status === "PARTIALLY_FILLED");
     const pool = Math.abs(kind) % 10 === 7 && partial.length > 0 ? partial : open;
     const picked = pool[Math.abs(a) % pool.length];
     if (!picked) return state;
-    const rem = remainingOf(picked);
-    const frac = 0.25 + (Math.abs(b) % 4) * 0.25;
-    const amount = Math.round(rem * frac * 10000) / 10000;
-    const px = picked.price ?? 1000;
-    const r = fillOrder(
-      state,
-      picked.id,
-      px,
-      amount > 0 ? Math.min(amount, rem) : rem,
-      at,
-      feeRate,
-    );
+    const px = picked.price ?? "1000";
+    const r = fillOrder(state, picked.id, px, partOf(remainingOf(picked), b), at, feeRate);
     return r.success ? r.data.state : state;
   }
   if (k === 3) {
@@ -92,26 +75,22 @@ function applyRandomOp(state: PaperState, kind: number, a: number, b: number): P
   return r.success ? r.data.state : state;
 }
 
-/**
- * `8208.0011` の売り指値へ `16.0009` を約定させ、残量を全部約定させた状態。
- * `fillOrder` の全約定クランプで trade の合計と `executedAmount` が 1 ulp ずれる。
- * docs/fidelity.md の「不変量 5 と `fillOrder` のクランプ」に載る再現手順そのもの。
- */
+/** `8208.0011` の売り指値へ `16.0009` を約定させ、残量を全部約定させた状態。 */
 function largeFilledState(): PaperState {
   let state = buildState({ balances: { jpy: 1_000_000, xrp: 100_000 } });
   const placed = placeOrder(
     state,
-    { pair: "xrp_jpy", side: "sell", type: "limit", amount: 8208.0011, price: 50 },
+    { pair: "xrp_jpy", side: "sell", type: "limit", amount: "8208.0011", price: "50" },
     NOW,
     undefined,
     0,
   );
   if (!placed.success) throw new Error(placed.error);
   state = placed.data.state;
-  const partial = fillOrder(state, "1", 50, 16.0009, NOW, 0);
+  const partial = fillOrder(state, "1", "50", "16.0009", NOW, 0);
   if (!partial.success) throw new Error(partial.error);
   state = partial.data.state;
-  const rest = fillOrder(state, "1", 50, remainingOf(partial.data.order), NOW, 0);
+  const rest = fillOrder(state, "1", "50", remainingOf(partial.data.order), NOW, 0);
   if (!rest.success) throw new Error(rest.error);
   return rest.data.state;
 }
@@ -173,29 +152,19 @@ describe("invariants", () => {
     expect(invariantViolations(state, 0)).toContain("6: locked[constructor]=999 exceeds balance=0");
   });
 
-  /**
-   * `fillOrder` の全約定クランプの境界。残量ちょうどの約定で `executedAmount` を
-   * `startAmount` へ揃える一方、trade には残量（`remainingOf()` の値）が入るので、
-   * trade の合計は `startAmount` と最大 1 ulp ずれる。`startAmount` が `8192` 以上だと
-   * その 1 ulp が `1e-12` を超えるため、遷移関数だけを通った状態が違反と判定されていた。
-   *
-   * 再現の値（docs/fidelity.md の同節）をそのまま固定する。ずれが実際に `1e-12` を
-   * 超えていることも見て、境界を踏んでいないテストが通り続けるのを防ぐ。
-   */
+  /** 部分約定の後に残量を約定させても、trade の合計は executedAmount とちょうど一致する。 */
   it("hold for a large order filled partially then fully", () => {
     const state = largeFilledState();
-    const order = state.orders[0];
-    const tradeSum = state.trades.reduce((sum, t) => sum + t.amount, 0);
-    expect(order?.status).toBe("FULLY_FILLED");
-    expect(Math.abs(tradeSum - order!.executedAmount)).toBeGreaterThan(1e-12);
+    const order = state.orders[0]!;
+    const tradeSum = state.trades.reduce((sum, t) => add(sum, t.amount), "0");
+    expect(order.status).toBe("FULLY_FILLED");
+    expect(tradeSum).toBe("8208.0011");
+    expect(order.executedAmount).toBe("8208.0011");
+    expect(order.executedNotional).toBe("410400.055");
     expect(invariantViolations(state, 0)).toEqual([]);
   });
 
-  /**
-   * 同じ境界を `8192`〜`16383` の範囲で広く見る。ずれが `1e-12` を超えるのは
-   * 部分約定 → 全約定の組のうち約 3.6%（実測）なので、操作列の性質より本数を多く取る。
-   */
-  it("hold for large partial-then-full fills across the clamp boundary", () => {
+  it("hold for large partial-then-full fills", () => {
     fc.assert(
       fc.property(
         // 桁 4 の格子に載る 8192.0000〜16383.9999。
@@ -203,28 +172,29 @@ describe("invariants", () => {
         // 最初の約定が `startAmount` に占める割合（1/10000 単位）。
         fc.integer({ min: 1, max: 9_999 }),
         (rawAmount, rawFrac) => {
-          const startAmount = rawAmount / 10_000;
-          // startAmount * (rawFrac / 10000) を桁 4 の格子へ丸めた量。
-          const first = Math.round(startAmount * rawFrac) / 10_000;
-          if (!(first > 0) || first >= startAmount) return;
+          const firstUnits = (BigInt(rawAmount) * BigInt(rawFrac)) / 10_000n;
+          if (firstUnits <= 0n) return;
+          const startAmount = decimalFromUnitsOf(BigInt(rawAmount), 4);
           let state = buildState({ balances: { jpy: 1_000_000, xrp: 1_000_000 } });
           const placed = placeOrder(
             state,
-            { pair: "xrp_jpy", side: "sell", type: "limit", amount: startAmount, price: 50 },
+            { pair: "xrp_jpy", side: "sell", type: "limit", amount: startAmount, price: "50" },
             NOW,
             undefined,
             0,
           );
           if (!placed.success) throw new Error(placed.error);
           state = placed.data.state;
-          const partial = fillOrder(state, "1", 50, first, NOW, 0);
+          const first = decimalFromUnitsOf(firstUnits, 4);
+          const partial = fillOrder(state, "1", "50", first, NOW, 0);
           if (!partial.success) throw new Error(partial.error);
           state = partial.data.state;
           expect(invariantViolations(state, 0)).toEqual([]);
-          const rest = fillOrder(state, "1", 50, remainingOf(partial.data.order), NOW, 0);
+          const rest = fillOrder(state, "1", "50", remainingOf(partial.data.order), NOW, 0);
           if (!rest.success) throw new Error(rest.error);
           state = rest.data.state;
           expect(state.orders[0]?.status).toBe("FULLY_FILLED");
+          expect(state.orders[0]?.executedAmount).toBe(startAmount);
           expect(invariantViolations(state, 0)).toEqual([]);
         },
       ),
@@ -232,14 +202,10 @@ describe("invariants", () => {
     );
   });
 
-  /**
-   * 許容差を大きさへ比例させても、**本当に間違っている合計は引き続き違反**になること。
-   * ここが通ってしまうと不変量 5 を無効化したのと同じになる。
-   */
-  it("still flags a trade sum that is off by 1%", () => {
+  it("flags a trade sum that is off by one minimum unit", () => {
     const base = largeFilledState();
     const trades = base.trades.map((t, i) =>
-      i === base.trades.length - 1 ? { ...t, amount: t.amount * 0.99 } : t,
+      i === base.trades.length - 1 ? { ...t, amount: sub(t.amount, "0.0001") } : t,
     );
     const violations = invariantViolations({ ...base, trades }, 0);
     expect(violations.some((v) => v.startsWith("5: order 1 trades="))).toBe(true);
@@ -251,21 +217,20 @@ describe("invariants", () => {
     expect(violations.some((v) => v.startsWith("5: order 1 trades="))).toBe(true);
   });
 
-  it("still flags a notional sum that is off by 1%", () => {
+  it("flags a notional sum that is off by one minimum unit", () => {
     const base = largeFilledState();
     const order = base.orders[0]!;
     const violations = invariantViolations(
-      { ...base, orders: [{ ...order, executedNotional: order.executedNotional * 0.99 }] },
+      { ...base, orders: [{ ...order, executedNotional: add(order.executedNotional, "0.0001") }] },
       0,
     );
-    expect(violations.some((v) => v.startsWith("5: order 1 tradeNotional="))).toBe(true);
+    expect(violations).toEqual([
+      "5: order 1 tradeNotional=410400.055 executedNotional=410400.0551",
+    ]);
   });
 
-  /**
-   * 絶対項 `1e-12` は床として残してある。小さい注文では相対項がほぼ効かないので、
-   * 大きさが小さい側の検査の厳しさは変えていない。
-   */
-  it("still flags a 1e-11 drift on a small order", () => {
+  /** 許容差は無いので、桁より細かいずれも違反にする。 */
+  it("flags a 1e-11 drift on a small order", () => {
     const order = buildOrder({
       id: "1",
       startAmount: 0.001,
@@ -275,19 +240,19 @@ describe("invariants", () => {
     });
     const state = buildState({
       orders: [order],
-      trades: [buildTrade({ orderId: "1", amount: 0.001 + 1e-11, price: 5_000_000, feeQuote: 0 })],
+      trades: [
+        buildTrade({ orderId: "1", amount: "0.00100000001", price: 5_000_000, feeQuote: 0 }),
+      ],
     });
     const violations = invariantViolations(state, 0);
     expect(violations.some((v) => v.startsWith("5: order 1 trades="))).toBe(true);
   });
 
   /**
-   * 不変量 6 の許容差（docs/fidelity.md の「不変量 6 の許容差」）。残高は約定のたびに代金を
-   * 引いた結果で、ロックは残量から計算し直すので、残高を使い切る注文を部分約定させると
-   * 両者が丸めの分だけずれる。固定の `1e-9` だけで判定していたころは、遷移関数だけを通った
-   * 状態が違反になり、書き出した状態ファイルを次の起動で読めなかった。
+   * 不変量 6 は許容差なしで判定する。残高は約定のたびに代金を引いた結果で、ロックは残量から
+   * 計算し直すが、どちらも 10 進で正確に計算するので、残高を使い切る注文でもずれない。
    */
-  describe("不変量 6 の許容差", () => {
+  describe("不変量 6", () => {
     const FEE = DEFAULT_TAKER_FEE_RATE;
 
     /** 残高 `8410080` を使い切る買い（数量 `8.4`、価格 `1000000`）に `0.1` を約定させた状態。 */
@@ -295,24 +260,22 @@ describe("invariants", () => {
       const seed = buildState({ balances: { jpy: 8_410_080 } });
       const placed = placeOrder(
         seed,
-        { pair: "btc_jpy", side: "buy", type: "limit", amount: 8.4, price: 1_000_000 },
+        { pair: "btc_jpy", side: "buy", type: "limit", amount: "8.4", price: "1000000" },
         NOW,
         undefined,
         FEE,
       );
       if (!placed.success) throw new Error(placed.error);
       expect(invariantViolations(placed.data.state, FEE)).toEqual([]);
-      const filled = fillOrder(placed.data.state, "1", 1_000_000, 0.1, NOW, FEE);
+      const filled = fillOrder(placed.data.state, "1", "1000000", "0.1", NOW, FEE);
       if (!filled.success) throw new Error(filled.error);
       return filled.data.state;
     }
 
     it("hold when a buy that uses the whole balance is partially filled", () => {
       const state = exhaustingBuyPartiallyFilled();
-      // ロックが残高を上回る差が、実際に 1e-9 を超えていること（境界を踏んでいる確認）。
-      const gap = amountOf(computeLocked(state, FEE), "jpy") - amountOf(state.balances, "jpy");
-      expect(gap).toBeGreaterThan(1e-9);
-      expect(gap).toBeLessThan(1e-8);
+      expect(amountOf(computeLocked(state, FEE), "jpy")).toBe("8309960");
+      expect(amountOf(state.balances, "jpy")).toBe("8309960");
       expect(invariantViolations(state, FEE)).toEqual([]);
     });
 
@@ -325,11 +288,14 @@ describe("invariants", () => {
             units: fc.integer({ min: 1, max: 100_000_000 }),
             fills: fc.array(fc.integer({ min: 1, max: 9999 }), { maxLength: 60 }),
           }),
-          ({ side, price, units, fills }) => {
-            const amount = units / 10000;
+          ({ side, price: rawPrice, units, fills }) => {
+            const amount = decimalFromUnitsOf(BigInt(units), 4);
+            const price = String(rawPrice);
             // 買いは代金（手数料込み）ちょうど、売りは数量ちょうどの残高から始める。
-            const balances: Record<string, number> =
-              side === "buy" ? { jpy: price * amount * (1 + FEE) } : { jpy: 0, btc: amount };
+            const balances: Record<string, string | number> =
+              side === "buy"
+                ? { jpy: mul(mul(price, amount), add("1", dec(FEE))) }
+                : { jpy: 0, btc: amount };
             const placed = placeOrder(
               buildState({ balances }),
               { pair: "btc_jpy", side, type: "limit", amount, price },
@@ -343,15 +309,16 @@ describe("invariants", () => {
               const order = state.orders[0]!;
               if (isTerminal(order)) break;
               const rem = remainingOf(order);
-              // 残量の f/10000 を数量の格子へ丸める。残量に近ければ残量すべてにする
-              // （`POST /_control/orders/:id/fill` と同じ扱い）。
-              let part = Math.round(rem * f) / 10000;
-              if (part <= 0) part = 0.0001;
-              if (part > rem - 0.00005) part = rem;
+              // 残量の f/10000 を数量の格子へ切り捨てる。0 になるなら最小単位にする。
+              const partUnits = (truncateToUnitsOf(rem, 4) * BigInt(f)) / 10_000n;
+              const part = decimalFromUnitsOf(partUnits > 0n ? partUnits : 1n, 4);
               const r = fillOrder(state, "1", price, part, NOW, FEE);
               if (!r.success) throw new Error(r.error);
               state = r.data.state;
               expect(invariantViolations(state, FEE)).toEqual([]);
+            }
+            if (isTerminal(state.orders[0]!)) {
+              expect(toUnits(amountOf(state.balances, side === "buy" ? "jpy" : "btc"))).toBe(0n);
             }
           },
         ),
@@ -359,7 +326,7 @@ describe("invariants", () => {
       );
     });
 
-    it("still flags a small shortfall on a state without trades", () => {
+    it("flags a small shortfall on a state without trades", () => {
       const state = buildState({
         balances: { jpy: 0, btc: 1 - 1e-8 },
         orders: [buildOrder({ side: "sell", price: 100, startAmount: 1 })],
@@ -369,27 +336,19 @@ describe("invariants", () => {
       ]);
     });
 
-    it("still flags a shortfall of 0.01 jpy on a large balance", () => {
+    it("flags a shortfall of 0.01 jpy on a large balance", () => {
       const state = exhaustingBuyPartiallyFilled();
-      const short = { ...state, balances: { ...state.balances, jpy: 8_309_959.99 } };
-      const violations = invariantViolations(short, FEE);
-      expect(violations).toHaveLength(1);
-      expect(violations[0]).toMatch(/^6: locked\[jpy\]=8309960\.\d+ exceeds balance=8309959\.99$/);
+      const short = { ...state, balances: { ...state.balances, jpy: "8309959.99" } };
+      expect(invariantViolations(short, FEE)).toEqual([
+        "6: locked[jpy]=8309960 exceeds balance=8309959.99",
+      ]);
     });
 
-    it("still flags a slightly negative balance", () => {
-      const state = buildState({ balances: { jpy: -1e-8 } });
-      expect(invariantViolations(state, FEE)).toContain("6: balance[jpy]=-1e-8 is negative");
-    });
-
-    // 大きさが有限でなくなると許容差も Infinity になり、比較がすべて偽になる。
-    it("falls back to the absolute tolerance when the scale is not finite", () => {
-      const state = buildState({
-        balances: { jpy: 0 },
-        orders: [buildOrder({ side: "buy", price: 100, startAmount: 1 })],
-        trades: [buildTrade({ orderId: "1", amount: 1e200, price: 1e200 })],
-      });
-      expect(invariantViolations(state, 0)).toContain("6: locked[jpy]=100 exceeds balance=0");
+    it("flags a slightly negative balance", () => {
+      const state = buildState({ balances: { jpy: "-0.000000000000000001" } });
+      expect(invariantViolations(state, FEE)).toContain(
+        "6: balance[jpy]=-0.000000000000000001 is negative",
+      );
     });
   });
 
@@ -401,9 +360,8 @@ describe("invariants", () => {
           maxLength: 40,
         }),
         (ops) => {
-          // 数量を 8192 以上まで広げたので、残高も 40 操作ぶんのロック（買いは
-          // 1200 * 8200 ≒ 1e7 / 件）を飲み込める大きさにする。足りないと placeOrder が
-          // INSUFFICIENT_FUNDS で断って、大きい数量の注文が 1 件も作られない。
+          // 残高は 40 操作ぶんのロック（買いは 1200 * 8200 ≒ 1e7 / 件）を飲み込める大きさにする。
+          // 足りないと placeOrder が INSUFFICIENT_FUNDS を返し、大きい数量の注文が作られない。
           let state = buildState({ balances: { jpy: 10_000_000_000, btc: 1_000_000 } });
           const terminals = new Map<string, string>();
           for (const [kind, a, b] of ops) {
@@ -591,19 +549,19 @@ describe("invariant preconditions", () => {
     const seed = buildState({ balances: { jpy: 1e15, btc: 1 } });
     const placed = placeOrder(
       seed,
-      { pair: "btc_jpy", side: "sell", type: "limit", price: 5_000_000, amount: 1 },
+      { pair: "btc_jpy", side: "sell", type: "limit", price: "5000000", amount: "1" },
       "2026-01-01T00:00:00.000Z",
     );
     if (!placed.success || !placed.data.order) throw new Error("発注に失敗した");
     const filled = fillOrder(
       placed.data.state,
       placed.data.order.id,
-      5_000_000,
-      1,
+      "5000000",
+      "1",
       "2026-01-01T00:01:00.000Z",
     );
     if (!filled.success) throw new Error(filled.error);
-    expect(filled.data.state.balances.jpy).toBeGreaterThan(1e15);
+    expect(filled.data.state.balances.jpy).toBe("1000000004994000");
     expect(preconditionViolations(filled.data.state)).toEqual([]);
     expect(invariantViolations(filled.data.state)).toEqual([]);
   });

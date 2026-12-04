@@ -1,10 +1,10 @@
 /**
  * 10 進の金額を **bigint の固定小数**で正確に扱う、テスト専用の小さな道具。
  *
- * 取得系の応答（`src/routes/format.ts`）の期待値を、実装の関数を使わずに組み立てるために置く。
- * 実装は数量・価格を倍精度で持ち、応答の文字列だけを桁に揃える。期待値まで倍精度で作ると、
- * 実装と同じずれを期待値も持ってしまい、ずれが表に出ても通る。ここでは**すべての値を
- * `10^-SCALE` 単位の整数**にして、足し算・掛け算を丸めずに行う。
+ * 取得系の応答（`src/routes/format.ts`）と状態の期待値を、実装の関数を使わずに組み立てるために
+ * 置く。実装の計算（`src/engine/decimal.ts`）を期待値に使うと、実装がずれたとき期待値も一緒に
+ * ずれて通ってしまう。ここでは**すべての値を `10^-SCALE` 単位の整数**にして、足し算・掛け算を
+ * 丸めずに行う。
  *
  * `SCALE = 12` は、価格（0 桁）× 数量（4 桁）× 手数料率（`0.0012` の 4 桁）= 8 桁に余裕を
  * 持たせた値。これより細かい値を作る操作は無いので、`mul()` は割り切れなければ投げる
@@ -86,14 +86,13 @@ export function formatDec(u: Units, digits: number): string {
   return `${sign}${padded.slice(0, -digits)}.${padded.slice(-digits)}`;
 }
 
-/**
- * 倍精度の値が正確な値にどれだけ近いか。状態（`GET /_control/state`）の数値は倍精度なので、
- * 正確な値とは**許容幅つき**でしか比べられない。幅は「倍精度の和を数十回重ねた誤差」より
- * 十分大きく、「表示桁の 1 単位（数量 `1e-4`）」より十分小さい値にしてある。
- */
-export function closeTo(actual: number, expected: Units): boolean {
-  const e = Number(expected) / Number(ONE);
-  return Math.abs(actual - e) <= 1e-9 * Math.max(1, Math.abs(e));
+/** 状態（`GET /_control/state`）の数量と同じ形の文字列にする。指数表記を使わず、末尾の 0 を持たない。 */
+export function toPlain(u: Units): string {
+  const text = formatDec(u, SCALE);
+  let end = text.length;
+  while (text[end - 1] === "0") end--;
+  if (text[end - 1] === ".") end--;
+  return text.slice(0, end);
 }
 
 /** `Units` を倍精度へ（表示用。比較には使わない）。 */
