@@ -585,13 +585,35 @@ describe("acquireStateLock", () => {
     expect(await holderPidLine(lock.path)).toBe(String(process.pid));
   });
 
+  // 手で消された後に別のプロセスが作り直した、といった筋で起こる。消すと相手の排他が外れ、二重起動になる。
+  it("release は、別のプロセスが作り直したロックファイルを消さない", async () => {
+    const lock = await acquireStateLock(statePath);
+    const others = `${process.ppid}\nother-host\nother-token\n`;
+    await writeFile(lock.path, others, "utf8");
+
+    await expect(lock.release()).resolves.toBeUndefined();
+    expect(await readFile(lock.path, "utf8")).toBe(others);
+  });
+
+  it("exit の保険も、別のプロセスが作り直したロックファイルを消さない", async () => {
+    const before = process.listeners("exit").length;
+    const lock = await acquireStateLock(statePath);
+    const onExit = process.listeners("exit")[before]!;
+    const others = `${process.ppid}\nother-host\nother-token\n`;
+    await writeFile(lock.path, others, "utf8");
+
+    onExit(0);
+    expect(await readFile(lock.path, "utf8")).toBe(others);
+    process.removeListener("exit", onExit);
+  });
+
   it("保持中にロックファイルが消えていたら、release は成功として返る", async () => {
     // 人が手で消す・掃除スクリプトが拾う、といった筋で起こる。`release()` がここで
     // 投げると、`src/index.ts` の停止経路が終了コードを 1 にしてしまう。
     const lock = await acquireStateLock(statePath);
     await unlink(lock.path);
 
-    // `removed` はまだ false（保険も release も通っていない）ので、実際に unlink まで行く。
+    // `removed` はまだ false（保険も release も通っていない）ので、実際にファイルを読みに行く。
     await expect(lock.release()).resolves.toBeUndefined();
     expect(existsSync(lock.path)).toBe(false);
   });
