@@ -1,18 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   balanceDigitsOf,
-  decimalInputText,
+  decimalInput,
+  fitToDigits,
   formatAmount,
   formatPrice,
   parseDecimalNumber,
   precisionOf,
   snapToDigits,
 } from "../../src/engine/precision.ts";
+import { MAX_QUANTITY_UNITS } from "../../src/engine/transitions.ts";
 
-/** JSON の数値として届いた値と同じ道を通す（最短の 10 進にしてから寄せる）。 */
+/** 数値は JSON の数値として届いた値と同じ道を通す（最短の 10 進にしてから寄せる）。文字列はその 10 進のまま寄せる。 */
 function snap(v: number | string, digits: number): string | null {
-  const text = decimalInputText(v);
-  return text === null ? null : snapToDigits(text, digits);
+  return snapToDigits(typeof v === "number" ? String(v) : v, digits);
+}
+
+/** JSON で届いた値と同じ道を通す（decimalInput() で読み、fitToDigits() で桁にする）。 */
+function fitInput(v: unknown, digits: number): string | null {
+  const input = decimalInput(v);
+  return input === null ? null : fitToDigits(input, digits, MAX_QUANTITY_UNITS);
 }
 
 describe("pair precision", () => {
@@ -98,20 +105,63 @@ describe("snapToDigits", () => {
   });
 });
 
-describe("decimalInputText", () => {
+describe("fitToDigits", () => {
+  /** 数値は倍精度の誤差を見込んで寄せる（snapToDigits()）。 */
+  it("snaps numbers within the tolerance", () => {
+    expect(fitInput(0.1 + 0.2, 4)).toBe("0.3");
+    expect(fitInput(49.999999999, 0)).toBe("50");
+    expect(fitInput(5_000_000.1, 0)).toBeNull();
+  });
+
+  /** 文字列は倍精度を通らないので寄せない。格子点に載っている値だけを、そのまま通す。 */
+  it("accepts strings only on the grid", () => {
+    expect(fitInput("0.0010", 4)).toBe("0.001");
+    expect(fitInput("1e-3", 4)).toBe("0.001");
+    expect(fitInput("5000000", 0)).toBe("5000000");
+    expect(fitInput("0", 4)).toBe("0");
+    expect(fitInput("-0.3", 4)).toBe("-0.3");
+    expect(fitInput("0.30000000000000004", 4)).toBeNull();
+    expect(fitInput("49.999999999", 0)).toBeNull();
+    expect(fitInput("0.000100000000999", 4)).toBeNull();
+    expect(fitInput("1000000000000.00001", 4)).toBeNull();
+    expect(fitInput("10000000.000000001", 8)).toBeNull();
+    expect(fitInput("0.00004", 4)).toBeNull();
+  });
+
+  /** 上限は寄せる前の値で見る。寄せた後で見ると、上限をわずかに超える数値が上限に寄って通る。 */
+  it("checks the limit before snapping", () => {
+    expect(fitInput(1e15, 0)).toBe("1000000000000000");
+    expect(fitInput("1000000000000000", 0)).toBe("1000000000000000");
+    expect(fitInput("1000000000000000.0000", 4)).toBe("1000000000000000");
+    expect(fitInput(1_000_000_000_000_000.4, 0)).toBeNull();
+    expect(snapToDigits(String(1_000_000_000_000_000.4), 0)).toBe("1000000000000000");
+    expect(fitInput("1000000000000000.49", 0)).toBeNull();
+    expect(fitInput("1000000000000000.000000004", 8)).toBeNull();
+    expect(fitInput("1000000000000000.0000000000000000001", 18)).toBeNull();
+    expect(fitInput(1e21, 0)).toBeNull();
+    expect(fitInput("1e+21", 0)).toBeNull();
+  });
+});
+
+describe("decimalInput", () => {
   it("passes finite numbers as their shortest decimal", () => {
-    expect(decimalInputText(0.001)).toBe("0.001");
-    expect(decimalInputText(1e21)).toBe("1e+21");
-    expect(decimalInputText(Number.NaN)).toBeNull();
-    expect(decimalInputText(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(decimalInput(0.001)).toEqual({ text: "0.001", fromNumber: true });
+    expect(decimalInput(1e21)).toEqual({ text: "1e+21", fromNumber: true });
+    expect(decimalInput(Number.NaN)).toBeNull();
+    expect(decimalInput(Number.POSITIVE_INFINITY)).toBeNull();
   });
 
   it("passes decimal strings trimmed and refuses everything parseDecimalNumber refuses", () => {
-    expect(decimalInputText(" 0.5 ")).toBe("0.5");
-    expect(decimalInputText("+1E-3")).toBe("+1E-3");
+    expect(decimalInput(" 0.5 ")).toEqual({ text: "0.5", fromNumber: false });
+    expect(decimalInput("+1E-3")).toEqual({ text: "+1E-3", fromNumber: false });
     for (const v of ["", "abc", "0x10", "1e400", true, [0.5], null, undefined]) {
-      expect(decimalInputText(v)).toBeNull();
+      expect(decimalInput(v)).toBeNull();
       if (v !== "1e400") expect(parseDecimalNumber(v)).toBeNaN();
     }
+  });
+
+  /** 本文のオブジェクトは数値で送られた印として扱わない。 */
+  it("refuses objects shaped like its own result", () => {
+    expect(decimalInput({ text: "1", fromNumber: true })).toBeNull();
   });
 });

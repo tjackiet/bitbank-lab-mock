@@ -2,6 +2,7 @@ import {
   type Decimal,
   decimalFromUnitsOf,
   formatUnitsOf,
+  fromUnits,
   parseDecimalParts,
   partsToUnits,
   roundToUnitsOf,
@@ -82,10 +83,38 @@ export function parseDecimalNumber(v: unknown): number {
   return Number.NaN;
 }
 
-/** 数値は最短の 10 進（String(n)）に、文字列は前後の空白を除いて返す。parseDecimalNumber() と同じ値だけを通す。 */
-export function decimalInputText(v: unknown): string | null {
-  if (typeof v === "number") return Number.isFinite(v) ? String(v) : null;
+/** 送られた 10 進の値。数値で送られた値（fromNumber）だけを、倍精度の誤差を見込んで桁へ寄せる（fitToDigits()）。 */
+export type DecimalInput = { text: string; fromNumber: boolean };
+
+/** 数値は最短の 10 進（String(n)）に、文字列は前後の空白を除いて持つ。parseDecimalNumber() と同じ値だけを通す。 */
+export function decimalInput(v: unknown): DecimalInput | null {
+  if (typeof v === "number") {
+    return Number.isFinite(v) ? { text: String(v), fromNumber: true } : null;
+  }
   if (typeof v !== "string") return null;
   const text = v.trim();
-  return parseDecimalParts(text) ? text : null;
+  return parseDecimalParts(text) ? { text, fromNumber: false } : null;
+}
+
+/** 数値か 10 進表記の文字列を、桁へ寄せずに 10 進で読む。小数 18 桁より細かい端数は四捨五入する。読めなければ null。 */
+export function decimalFromInput(v: unknown): Decimal | null {
+  const input = decimalInput(v);
+  const parts = input === null ? null : parseDecimalParts(input.text);
+  return parts === null ? null : fromUnits(partsToUnits(parts));
+}
+
+/**
+ * 送られた値を小数 digits 桁の格子点にして返す。格子点に載らないか、maxUnits を超えれば null。
+ * 数値は snapToDigits() で寄せる。文字列は倍精度を通らないので寄せず、格子点に載っているものだけを通す。
+ * 上限は寄せる前の値で見る。寄せた後で見ると、数値の 1000000000000000.4 が 1e15 に寄って通る。
+ */
+export function fitToDigits(input: DecimalInput, digits: number, maxUnits: bigint): Decimal | null {
+  const parts = parseDecimalParts(input.text);
+  if (!parts) return null;
+  // 18 桁で丸めて比べても結果は変わらない。String(n) は有効数字 17 桁までで、上限の近くでは 18 桁より細かい端数を持たない。
+  // 文字列で 18 桁より細かい端数を持つ値は、上限をわずかに超えても、次の格子点の検査で外れる。
+  if (partsToUnits(parts) > maxUnits) return null;
+  if (input.fromNumber) return snapToDigits(input.text, digits);
+  if (parts.digits.length > parts.point + digits) return null;
+  return decimalFromUnitsOf(partsToUnits(parts, digits), digits);
 }

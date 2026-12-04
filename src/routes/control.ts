@@ -5,10 +5,11 @@ import { type Decimal, toUnits } from "../engine/decimal.ts";
 import { MAX_LOOKBACK_MS, ONE_MIN_MS, runTick } from "../engine/match.ts";
 import {
   balanceDigitsOf,
-  decimalInputText,
+  decimalFromInput,
+  decimalInput,
+  fitToDigits,
   parseDecimalNumber,
   precisionOf,
-  snapToDigits,
 } from "../engine/precision.ts";
 import {
   freshState,
@@ -114,24 +115,38 @@ function virtualTickBounds(virtualNowMs: number): TickBounds {
   };
 }
 
-/** 数値か 10 進表記の文字列を、残高の桁の格子点へ寄せる。0 以上 MAX_QUANTITY 以下でなければ null。 */
+/** 数値か 10 進表記の文字列を、残高の桁の格子点にする（fitToDigits()）。0 以上 MAX_QUANTITY 以下でなければ null。 */
 function balanceInput(v: unknown, asset: string): Decimal | null {
-  const text = decimalInputText(v);
-  const snapped = text === null ? null : snapToDigits(text, balanceDigitsOf(asset));
-  if (snapped === null) return null;
-  const units = toUnits(snapped);
-  return units >= 0n && units <= MAX_QUANTITY_UNITS ? snapped : null;
+  const input = decimalInput(v);
+  const fitted =
+    input === null ? null : fitToDigits(input, balanceDigitsOf(asset), MAX_QUANTITY_UNITS);
+  return fitted !== null && toUnits(fitted) >= 0n ? fitted : null;
 }
 
-/** 数値か 10 進表記の文字列を、桁の格子点へ寄せる。0 より大きくなければ null。 */
+/** 数値か 10 進表記の文字列を、桁の格子点にする（fitToDigits()）。0 より大きく MAX_QUANTITY 以下でなければ null。 */
 function positiveInput(v: unknown, digits: number): Decimal | null {
-  const text = decimalInputText(v);
-  const snapped = text === null ? null : snapToDigits(text, digits);
-  return snapped !== null && toUnits(snapped) > 0n ? snapped : null;
+  const input = decimalInput(v);
+  const fitted = input === null ? null : fitToDigits(input, digits, MAX_QUANTITY_UNITS);
+  return fitted !== null && toUnits(fitted) > 0n ? fitted : null;
 }
 
-function syntheticCandle(price: number, timestamp: number): Candle {
+function syntheticCandle(price: Decimal, timestamp: number): Candle {
   return { open: price, high: price, low: price, close: price, vol: 0, timestamp };
+}
+
+/** 足の値を読む。価格は倍精度に直さず 10 進のまま持つ。読めない価格があれば null。 */
+function candleFromBody(raw: Record<string, unknown>, defaultTimestamp: number): Candle | null {
+  const [open, high, low, close] = [raw.open, raw.high, raw.low, raw.close].map(decimalFromInput);
+  if (open === null || high === null || low === null || close === null) return null;
+  return {
+    open,
+    high,
+    low,
+    close,
+    vol: parseDecimalNumber(raw.vol ?? 0),
+    // vol と同じく、null も省略として扱う。
+    timestamp: raw.timestamp == null ? defaultTimestamp : parseDecimalNumber(raw.timestamp),
+  };
 }
 
 /** 範囲は溜めた数を知る hub が見る。文字列の番号は打ち間違いを通さないよう数へ強制しない。 */
@@ -226,27 +241,17 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
       }
       bounds = real;
     }
-    let candle: Candle;
+    let candle: Candle | null = null;
     if (body.candle !== undefined) {
       const raw = asRecord(body.candle);
-      if (!raw) return reply.code(400).send({ error: "INVALID_CANDLE" });
-      candle = {
-        open: parseDecimalNumber(raw.open),
-        high: parseDecimalNumber(raw.high),
-        low: parseDecimalNumber(raw.low),
-        close: parseDecimalNumber(raw.close),
-        vol: parseDecimalNumber(raw.vol ?? 0),
-        // vol と同じく、null も省略として扱う。
-        timestamp:
-          raw.timestamp == null ? bounds.defaultTimestamp : parseDecimalNumber(raw.timestamp),
-      };
+      candle = raw ? candleFromBody(raw, bounds.defaultTimestamp) : null;
     } else if (body.price !== undefined) {
-      const price = parseDecimalNumber(body.price);
-      candle = syntheticCandle(price, bounds.defaultTimestamp);
-    } else {
+      const price = decimalFromInput(body.price);
+      candle = price === null ? null : syntheticCandle(price, bounds.defaultTimestamp);
+    }
+    if (candle === null || !isValidCandle(candle)) {
       return reply.code(400).send({ error: "INVALID_CANDLE" });
     }
-    if (!isValidCandle(candle)) return reply.code(400).send({ error: "INVALID_CANDLE" });
     // クランプすると約定時刻（timestamp + 1 分）が渡した値とずれるので、範囲の外は 400 を返す。
     if (bounds.minTimestamp !== null && candle.timestamp < bounds.minTimestamp) {
       return reply

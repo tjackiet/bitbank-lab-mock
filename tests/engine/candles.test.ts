@@ -79,7 +79,7 @@ const row = (ts: number, base = 100) => [
 ];
 
 describe("isValidCandle", () => {
-  const base = { open: 1, high: 1, low: 1, close: 1, vol: 0 };
+  const base = { open: "1", high: "1", low: "1", close: "1", vol: 0 };
 
   const MAX_EPOCH = 8_640_000_000_000_000;
   /** 上限に取ってある余裕（9 時間。由来は `src/engine/candles.ts` の `TIMESTAMP_HEADROOM_MS`）。 */
@@ -117,8 +117,10 @@ describe("isValidCandle", () => {
 
   it("still rejects non-finite and inconsistent candles", () => {
     expect(isValidCandle({ ...base, timestamp: Number.NaN })).toBe(false);
-    expect(isValidCandle({ ...base, low: 0, timestamp: T0 })).toBe(false);
-    expect(isValidCandle({ ...base, high: 0.5, timestamp: T0 })).toBe(false);
+    expect(isValidCandle({ ...base, low: "0", timestamp: T0 })).toBe(false);
+    expect(isValidCandle({ ...base, high: "0.5", timestamp: T0 })).toBe(false);
+    expect(isValidCandle({ ...base, open: "1e3", timestamp: T0 })).toBe(false);
+    expect(isValidCandle({ ...base, vol: Number.POSITIVE_INFINITY, timestamp: T0 })).toBe(false);
   });
 });
 
@@ -133,10 +135,10 @@ describe("defaultFetchCandles", () => {
     if (!r.success) return;
     expect(r.data).toHaveLength(3);
     expect(r.data[0]).toEqual({
-      open: 5_000_000,
-      high: 5_005_000,
-      low: 4_998_000,
-      close: 5_002_000,
+      open: "5000000",
+      high: "5005000",
+      low: "4998000",
+      close: "5002000",
       vol: 0.1234,
       timestamp: T0,
     });
@@ -318,8 +320,8 @@ describe("defaultFetchCandles", () => {
     expect(r.success).toBe(true);
     if (!r.success) return;
     expect(r.data).toEqual([
-      { open: 100, high: 110, low: 90, close: 105, vol: 1.5, timestamp: day1 },
-      { open: 200, high: 210, low: 190, close: 205, vol: 1.5, timestamp: day2 },
+      { open: "100", high: "110", low: "90", close: "105", vol: 1.5, timestamp: day1 },
+      { open: "200", high: "210", low: "190", close: "205", vol: 1.5, timestamp: day2 },
     ]);
   });
 });
@@ -405,7 +407,29 @@ describe("defaultFetchCandles: 公式の応答形の検証", () => {
       response([{ type: "1min", ohlcv: [[100, 110, 90, 105, 1.5, at]], timestamp: at }]),
     );
     expect(r.success).toBe(true);
-    if (r.success) expect(r.data[0]).toMatchObject({ open: 100, close: 105, vol: 1.5 });
+    if (r.success) expect(r.data[0]).toMatchObject({ open: "100", close: "105", vol: 1.5 });
+  });
+
+  /** 価格は倍精度に直さず、10 進のまま持つ。数値で返ったときは、それを表す最短の 10 進にする。 */
+  it("keeps ohlcv prices as decimals", async () => {
+    const r = await run(
+      response([
+        {
+          type: "1min",
+          ohlcv: [["999999999999999.01", "999999999999999.01", "1e-3", 0.1 + 0.2, "1.5", at]],
+          timestamp: at,
+        },
+      ]),
+    );
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data[0]).toMatchObject({
+        open: "999999999999999.01",
+        high: "999999999999999.01",
+        low: "0.001",
+        close: "0.30000000000000004",
+      });
+    }
   });
 
   // 要求は常に 1min。`BITBANK_PUBLIC_BASE_URL` の差し替え先が別の足を返したとき、
@@ -433,7 +457,7 @@ describe("defaultFetchCandles: 公式の応答形の検証", () => {
     expect(r.success).toBe(true);
     if (!r.success) return;
     expect(r.data).toEqual([
-      { open: 100, high: 110, low: 90, close: 105, vol: 1.5, timestamp: at },
+      { open: "100", high: "110", low: "90", close: "105", vol: 1.5, timestamp: at },
     ]);
   });
 

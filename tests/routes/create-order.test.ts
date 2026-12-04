@@ -530,7 +530,7 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
   });
 
   // 許容幅の内で桁から外れた値（倍精度の誤差など）は、最も近い格子点へ寄せて注文に記録する。
-  it("桁から許容幅の内で外れた amount / price は、最も近い格子点へ寄せる", async () => {
+  it("数値で送られ、桁から許容幅の内で外れた amount / price は、最も近い格子点へ寄せる", async () => {
     const { fastify, store } = await build(buildState({ balances: { jpy: 10_000_000 } }));
     const res = await fastify.inject({
       method: "POST",
@@ -538,7 +538,7 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
       payload: {
         pair: "btc_jpy",
         amount: 0.1 + 0.2,
-        price: "49.999999999",
+        price: 49.999999999,
         side: "buy",
         type: "limit",
       },
@@ -548,6 +548,40 @@ describe("発注パラメータの不正値は公式のコードで断る", () =
       data: { start_amount: "0.3000", price: "50" },
     });
     expect(store.state().orders[0]).toMatchObject({ startAmount: "0.3", price: "50" });
+  });
+
+  /** 文字列は倍精度を通らないので寄せない。許容幅の内でも、桁から外れていれば受け付けない。 */
+  it.each([
+    ["amount", { amount: "0.30000000000000004", price: "50" }, 40001],
+    ["amount（大きな値）", { amount: "1000000000000.00001", price: "1" }, 40001],
+    ["price", { amount: "0.3", price: "49.999999999" }, 40020],
+  ])("桁から外れた文字列の %s は受け付けない", async (_label, payload, code) => {
+    const { fastify, store } = await build(buildState({ balances: { jpy: 10_000_000 } }));
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: { pair: "btc_jpy", side: "buy", type: "limit", ...payload },
+    });
+    expect(res.json()).toEqual({ success: 0, data: { code } });
+    expect(store.state().orders).toEqual([]);
+  });
+
+  /** 上限は寄せる前の値で見る。寄せた後で見ると、上限をわずかに超える数値が上限に寄って通る。 */
+  it.each([
+    ["amount", { amount: 1_000_000_000_000_000.4, price: "1" }, 40001],
+    ["price", { amount: "0.0001", price: 1_000_000_000_000_000.4 }, 40020],
+    ["price（文字列）", { amount: "0.0001", price: "1000000000000000.49" }, 40020],
+  ])("上限をわずかに超える %s は受け付けない", async (_label, payload, code) => {
+    const { fastify, store } = await build(
+      buildState({ balances: { jpy: "1000000000000000", btc: "1000000000000000" } }),
+    );
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: { pair: "btc_jpy", side: "sell", type: "limit", ...payload },
+    });
+    expect(res.json()).toEqual({ success: 0, data: { code } });
+    expect(store.state().orders).toEqual([]);
   });
 
   it("成行に添えた price: null / 空文字は無視して約定させる", async () => {

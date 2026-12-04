@@ -87,7 +87,7 @@ curl -s "localhost:14000$P" -H "ACCESS-KEY: dummy" -H "ACCESS-REQUEST-TIME: $T" 
 Error: paper state violates invariants: 6 violation(s): 1: order 1 executedAmount=0.005 startAmount=0.001; 2: order 1 status=UNFILLED executedAmount=0.005; 5: order 1 trades=0 executedAmount=0.005; 5: order 1 tradeNotional=0 executedNotional=25000; 6: balance[jpy]=-500000 is negative; 6: locked[jpy]=-20024 exceeds balance=-500000
 ```
 
-古い形式から移行した状態ファイルは扱いが違います。v1 / v2 から移行した結果は、不変量か前提を破っていても起動を止めず、warn を出します（`migrated paper state violates invariants: ...` / `migrated paper state violates invariant preconditions: ...`）。v3 から移行した結果は、不変量を破っているときだけ warn を出して起動し、前提を破っていれば起動しません。移行した状態を v4 で書き出した後も、ファイルの `migratedFrom` に移行前の version が残り、次の起動も同じ扱いになります（warn は起動のたびに出ます）。`POST /_control/reset` で作り直すと `migratedFrom` は消え、以後は v4 の規則で検査します。
+古い形式から移行した状態ファイルは扱いが違います。v1 / v2 から移行した結果は、不変量、発注量、上限を破っていても起動を止めず、warn を出します（`migrated paper state violates invariants: ...` / `migrated paper state violates invariant preconditions: ...`）。v3 から移行した結果は、不変量か上限を破っているときは warn を出して起動し、発注量が正でなければ起動しません。注文 ID か trade ID の重複と、次に振る番号の不整合は、どの形式から移行した場合でも起動しません。移行した状態を v4 で書き出した後も、ファイルの `migratedFrom` に移行前の version が残り、次の起動も同じ扱いになります（warn は起動のたびに出ます）。`POST /_control/reset` で作り直すと `migratedFrom` は消え、以後は v4 の規則で検査します。
 
 ### 書き出しに失敗したとき
 

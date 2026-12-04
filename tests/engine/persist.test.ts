@@ -350,6 +350,39 @@ describe("読み込み時の不変量検査", () => {
     expect(warnings[1]).toContain("6: locked[btc]=0.002 exceeds balance=0.001");
   });
 
+  // ID の重複や採番の不整合は移行の出力に現れない。手で書いた migratedFrom で検査を緩めると、
+  // 取消や約定が同じ ID の別の記録まで書き換えるので、来歴に依らず起動しない。
+  it.each([1, 2, 3])(
+    "migratedFrom: %s でも、ID の重複と採番の不整合では起動しない",
+    async (from) => {
+      const duplicated = buildState({
+        orders: [
+          buildOrder(),
+          buildOrder({ status: "CANCELED_UNFILLED", canceledAt: "2026-01-01T00:00:00.000Z" }),
+        ],
+        migratedFrom: from as 1 | 2 | 3,
+      });
+      await writeFile(path, `${JSON.stringify(duplicated, null, 2)}\n`, "utf-8");
+      const dup = await loadState(path);
+      expect(dup.success).toBe(false);
+      if (dup.success) throw new Error("unreachable");
+      expect(dup.error).toContain("order-id: duplicate order id 1 (2 records)");
+
+      const stale = buildState({
+        orders: [
+          buildOrder({ status: "CANCELED_UNFILLED", canceledAt: "2026-01-01T00:00:00.000Z" }),
+        ],
+        nextOrderSeq: 1,
+        migratedFrom: from as 1 | 2 | 3,
+      });
+      await writeFile(path, `${JSON.stringify(stale, null, 2)}\n`, "utf-8");
+      const seq = await loadState(path);
+      expect(seq.success).toBe(false);
+      if (seq.success) throw new Error("unreachable");
+      expect(seq.error).toContain("order-seq: nextOrderSeq=1 <= existing order id 1");
+    },
+  );
+
   // migratedFrom の無い v4 は、v4 で作った状態として不変量の違反で起動しない。
   it("migratedFrom を消した v4 は、不変量の違反で起動しない", async () => {
     await writeFile(path, `${JSON.stringify(V2_OVERSOLD, null, 2)}\n`, "utf-8");
@@ -818,6 +851,53 @@ describe("v3 からの移行", () => {
     expect(r.success).toBe(false);
     if (r.success) throw new Error("unreachable");
     expect(r.error).toContain("order-id: duplicate order id 1 (2 records)");
+  });
+
+  // v3 は倍精度で上限を判定していた。43478260869565.22 × 23 は倍精度では 1e15 ちょうどだが、
+  // 正確には 1000000000000000.06 になる。v3 のモックが書けた状態なので、起動を止めない。
+  it("正確な積で初めて上限を超える v3 は、warn を出して読み込む", async () => {
+    const v3 = {
+      ...toV3(buildState()),
+      balances: { jpy: 0, btc: 1e15 },
+      orders: [
+        {
+          ...V3_ORDER,
+          side: "sell",
+          status: "UNFILLED",
+          price: 23,
+          startAmount: 43_478_260_869_565.22,
+          executedAmount: 0,
+          executedNotional: 0,
+        },
+      ],
+      trades: [],
+      nextOrderSeq: 2,
+      nextTradeSeq: 1,
+    };
+    await writeFile(path, `${JSON.stringify(v3, null, 2)}\n`, "utf-8");
+
+    const { logger, warnings } = collectingLogger();
+    const r = await loadState(path, { logger });
+    if (!r.success || !r.data) throw new Error("移行に失敗した");
+    expect(warnings).toEqual([
+      expect.stringContaining("quantity-limit: order 1 price=23 startAmount=43478260869565.22"),
+    ]);
+
+    expect(await saveState(path, r.data)).toEqual({ success: true, data: true });
+    expect(await loadState(path, { logger })).toEqual({ success: true, data: r.data });
+    expect(warnings).toHaveLength(2);
+  });
+
+  it("v4 で作った状態は、上限の違反で起動しない", async () => {
+    const over = buildState({
+      balances: { jpy: 0, btc: 1e15 },
+      orders: [buildOrder({ side: "sell", price: 23, startAmount: "43478260869565.22" })],
+    });
+    await writeFile(path, `${JSON.stringify(over, null, 2)}\n`, "utf-8");
+    const r = await loadState(path);
+    expect(r.success).toBe(false);
+    if (r.success) throw new Error("unreachable");
+    expect(r.error).toContain("quantity-limit: order 1 price=23 startAmount=43478260869565.22");
   });
 
   it("前提の違反は読み込まない", async () => {

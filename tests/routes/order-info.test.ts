@@ -135,7 +135,8 @@ describe("GET /v1/user/spot/order", () => {
   });
 
   it("formats 0.1+0.2 amounts to pair digits", async () => {
-    const amount = String(0.1 + 0.2);
+    // 数値で送る。文字列の "0.30000000000000004" は桁から外れるので受け付けない。
+    const amount = 0.1 + 0.2;
     const { fastify } = await build(buildState({ balances: { jpy: 10_000_000 } }));
     const placed = await fastify.inject({
       method: "POST",

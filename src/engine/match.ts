@@ -1,6 +1,6 @@
 import type { Candle } from "./candles.ts";
 import { isValidCandle } from "./candles.ts";
-import { toUnits, unitsFromNumber } from "./decimal.ts";
+import { toUnits } from "./decimal.ts";
 import {
   DEFAULT_TAKER_FEE_RATE,
   isActive,
@@ -94,7 +94,8 @@ export function runTick(state: PaperState, opts: RunTickOptions): Result<RunTick
       (o) =>
         isActive(o) && (!pair || o.pair === pair) && Date.parse(o.orderedAt) <= candle.timestamp,
     );
-    const range = { low: unitsFromNumber(candle.low), high: unitsFromNumber(candle.high) };
+    // 足は先頭の isValidCandle() を通っているので、toUnits() は失敗しない。
+    const range = { low: toUnits(candle.low), high: toUnits(candle.high) };
     for (const o of orders) {
       if (!matches(o, range)) continue;
       const r = applyFill(working, o.id, candle, feeRate);

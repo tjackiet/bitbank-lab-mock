@@ -105,13 +105,7 @@ export function buildTrade(overrides: TradeInput = {}): TradeRecord {
   };
 }
 
-export function candle(
-  ts: number,
-  open: number,
-  high: number,
-  low: number,
-  close: number,
-  vol = 0,
-): Candle {
-  return { open, high, low, close, vol, timestamp: ts };
+/** 価格は数値でも渡せる。数値はそれを表す最短の 10 進として持つ（dec()）。 */
+export function candle(ts: number, open: Num, high: Num, low: Num, close: Num, vol = 0): Candle {
+  return { open: dec(open), high: dec(high), low: dec(low), close: dec(close), vol, timestamp: ts };
 }

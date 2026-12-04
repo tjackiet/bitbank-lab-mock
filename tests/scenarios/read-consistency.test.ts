@@ -178,7 +178,7 @@ async function startHarness(init: {
     const p = marketPrice.get(pair);
     const ts = toMs - 60_000;
     if (p === undefined || ts < fromMs) return { success: true, data: [] };
-    const v = toNumber(p);
+    const v = toPlain(p);
     return {
       success: true,
       data: [{ open: v, high: v, low: v, close: v, vol: 0, timestamp: ts }],
