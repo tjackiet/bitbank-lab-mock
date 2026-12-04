@@ -33,14 +33,20 @@ export function fitsDigits(n: number, digits: number): boolean {
   return Math.abs(scaled - Math.round(scaled)) < tolerance;
 }
 
-export function formatFixed(n: number, digits: number): string {
-  return n.toFixed(digits);
-}
-
 export function formatAmount(pair: string, n: number): string {
-  return formatFixed(n, precisionOf(pair).amountDigits);
+  return n.toFixed(precisionOf(pair).amountDigits);
 }
 
 export function formatPrice(pair: string, n: number): string {
-  return formatFixed(n, precisionOf(pair).priceDigits);
+  return n.toFixed(precisionOf(pair).priceDigits);
+}
+
+/** `\d+\.?\d*` にしない。小数点の無い長い数字列で、判定が桁数の 2 乗の時間になる。 */
+const DECIMAL_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** Number() は使わない。true や [0.5]、"0x10"、"" まで数として読んでしまう。 */
+export function parseDecimalNumber(v: unknown): number {
+  if (typeof v === "number") return v;
+  if (typeof v === "string" && DECIMAL_NUMBER.test(v.trim())) return Number(v);
+  return Number.NaN;
 }

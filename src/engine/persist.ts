@@ -350,10 +350,14 @@ export async function saveState(
   return { success: true, data: true };
 }
 
+export type SweepOrphanTempFilesOptions = {
+  logger?: Logger;
+};
+
 /** ロックファイルを持ってから呼ぶ。他のプロセスが書いている途中の一時ファイルを消さないため。 */
 export async function sweepOrphanTempFiles(
   path: string,
-  opts: SaveStateOptions = {},
+  opts: SweepOrphanTempFilesOptions = {},
 ): Promise<number> {
   const dir = dirname(path);
   const pattern = orphanTempPattern(path);

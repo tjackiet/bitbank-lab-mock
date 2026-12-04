@@ -5,14 +5,14 @@ import { assetsRoutes } from "../routes/assets.ts";
 import { cancelOrderRoutes } from "../routes/cancel-order.ts";
 import { controlRoutes } from "../routes/control.ts";
 import { createOrderRoutes } from "../routes/create-order.ts";
-import { ErrorCode, err } from "../routes/envelope.ts";
+import { COMPAT_ROUTE_PREFIX, ErrorCode, err } from "../routes/envelope.ts";
 import type { AssetKeyStyle } from "../routes/format.ts";
 import { orderInfoRoutes } from "../routes/order-info.ts";
 import { privateStreamRoutes } from "../routes/private-stream.ts";
 import { subscribeRoutes } from "../routes/subscribe.ts";
 import { tradeHistoryRoutes } from "../routes/trade-history.ts";
 import type { SessionStore } from "../store/session.ts";
-import { type DeliveryPolicy, PrivateStreamHub } from "../stream/hub.ts";
+import { PrivateStreamHub } from "../stream/hub.ts";
 import { AuthVerifier, registerAuth } from "./auth.ts";
 import {
   type ApiCredentials,
@@ -39,7 +39,6 @@ export type BuildServerOptions = {
   /** null で検証しない。省略時は環境変数から読む。 */
   apiCredentials?: ApiCredentials | null;
   streamAssetKeys?: AssetKeyStyle;
-  deliveryPolicy?: DeliveryPolicy;
   /** テストのためだけにあり、環境変数では変えられない。 */
   streamHoldLimit?: number;
 };
@@ -90,7 +89,7 @@ function registerNotFoundHandler(fastify: FastifyInstance): void {
       });
     }
     // 実 API と同じく 200 と 20003。ここでは公式どおり ACCESS-KEY not found. の意味で使う。
-    if (url.startsWith("/v1/user/")) {
+    if (url.startsWith(COMPAT_ROUTE_PREFIX)) {
       return reply.code(200).send(err(ErrorCode.INVALID_PARAMETER));
     }
     return reply.code(404).send(err(ErrorCode.URL_NOT_FOUND));
@@ -103,7 +102,6 @@ function registerPrivateStream(
 ): PrivateStreamHub {
   const hub = new PrivateStreamHub(opts.store, {
     assetKeys: opts.streamAssetKeys ?? streamAssetKeys(),
-    deliveryPolicy: opts.deliveryPolicy,
     logger: fastify.log,
     holdLimit: opts.streamHoldLimit,
   });

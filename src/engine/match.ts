@@ -46,7 +46,6 @@ export function applyFill(
   const at = new Date(candle.timestamp + ONE_MIN_MS).toISOString();
   const r = fillOrder(state, orderId, order.price, remainingOf(order), at, feeRate);
   if (!r.success) return { success: false, error: `applyFill: ${r.error}` };
-  if (!r.data.trade) return { success: false, error: "applyFill: missing trade" };
   return { success: true, data: { state: r.data.state, trade: r.data.trade } };
 }
 

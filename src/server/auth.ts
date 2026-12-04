@@ -2,10 +2,8 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { PassThrough, type Readable } from "node:stream";
 import { errorCodes, type FastifyInstance } from "fastify";
-import { ErrorCode, type ErrorCodeValue, err } from "../routes/envelope.ts";
+import { COMPAT_ROUTE_PREFIX, ErrorCode, type ErrorCodeValue, err } from "../routes/envelope.ts";
 import type { ApiCredentials } from "./config.ts";
-
-const TARGET_PREFIX = "/v1/user/";
 
 export const DEFAULT_TIME_WINDOW_MS = 5000;
 
@@ -184,7 +182,7 @@ function replay(body: Buffer): Readable {
 export function registerAuth(fastify: FastifyInstance, verifier: AuthVerifier): void {
   fastify.addHook("preParsing", async (request, reply, payload) => {
     const url = request.routeOptions.url;
-    if (url === undefined || !url.startsWith(TARGET_PREFIX)) return payload;
+    if (url === undefined || !url.startsWith(COMPAT_ROUTE_PREFIX)) return payload;
     const body =
       request.method === "POST"
         ? await readRawBody(

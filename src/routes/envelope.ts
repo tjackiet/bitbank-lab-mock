@@ -1,3 +1,6 @@
+/** 互換ルートのパスの接頭辞。認証、障害注入、存在しないパスへの応答の対象をこれで決める。 */
+export const COMPAT_ROUTE_PREFIX = "/v1/user/";
+
 export type Envelope<T> = { success: 1; data: T } | { success: 0; data: { code: number } };
 
 export function ok<T>(data: T): Envelope<T> {

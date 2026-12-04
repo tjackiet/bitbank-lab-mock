@@ -106,15 +106,12 @@ export function invariantViolations(
       );
     }
 
-    if (o.status === "INACTIVE" || o.status === "UNFILLED") {
-      if (o.executedAmount !== 0 || isTerminal(o)) {
-        violations.push(`2: order ${o.id} status=${o.status} executedAmount=${o.executedAmount}`);
-      }
+    const notStarted = o.status === "INACTIVE" || o.status === "UNFILLED";
+    if (notStarted && o.executedAmount !== 0) {
+      violations.push(`2: order ${o.id} status=${o.status} executedAmount=${o.executedAmount}`);
     }
-    if (o.executedAmount === 0 && !isTerminal(o)) {
-      if (o.status !== "INACTIVE" && o.status !== "UNFILLED") {
-        violations.push(`2: order ${o.id} zero-exec non-terminal status=${o.status}`);
-      }
+    if (!notStarted && o.executedAmount === 0 && !isTerminal(o)) {
+      violations.push(`2: order ${o.id} zero-exec non-terminal status=${o.status}`);
     }
     if (o.status === "REJECTED" && o.executedAmount !== 0) {
       violations.push(`2: order ${o.id} REJECTED with executedAmount=${o.executedAmount}`);

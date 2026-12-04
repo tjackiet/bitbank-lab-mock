@@ -1,4 +1,4 @@
-import { formatAmount, formatFixed, formatPrice, precisionOf } from "../engine/precision.ts";
+import { formatAmount, formatPrice, precisionOf } from "../engine/precision.ts";
 import {
   amountOf,
   computeLocked,
@@ -54,7 +54,7 @@ export function formatAveragePrice(o: OrderRecord): string {
   const floor = Math.floor(scaled);
   const band = Math.min(scaled * AVERAGE_HALF_TOLERANCE, AVERAGE_HALF_MAX_BAND);
   const roundsUp = scaled - floor >= 0.5 - band;
-  return formatFixed((roundsUp ? floor + 1 : floor) / 10 ** digits, digits);
+  return ((roundsUp ? floor + 1 : floor) / 10 ** digits).toFixed(digits);
 }
 
 export function formatOrder(o: OrderRecord): OrderShape {
@@ -120,7 +120,7 @@ export type TradeShape = {
 };
 
 export function formatTrade(t: TradeRecord): TradeShape {
-  const quote = formatFixedQuote(t.feeQuote);
+  const quote = t.feeQuote.toFixed(4);
   return {
     trade_id: toIdOut(t.tradeId),
     order_id: toIdOut(t.orderId),
@@ -310,7 +310,8 @@ function toMinimumUnits(n: number, digits: number, genuineDigits: number): bigin
 /** 倍精度の乗算を挟まず bigint で桁を合わせる。指数表記（1e+21）でも整数部を削らないため。 */
 function truncateDecimal(text: string, digits: number): bigint {
   const parts = DECIMAL_PARTS.exec(text);
-  if (!parts) return 0n;
+  // 有限の数の toString() は必ずこの形になる。外れたら 0 と表示せず、誤りとして止める。
+  if (!parts) throw new Error(`truncateDecimal: unexpected number text ${JSON.stringify(text)}`);
   const [, sign, int, frac = "", exp = "0"] = parts;
   const mantissa = BigInt(int + frac);
   const shift = Number(exp) - frac.length + digits;
@@ -331,10 +332,6 @@ function formatUnits(units: bigint, digits: number): string {
   const padded = abs.padStart(digits + 1, "0");
   const cut = padded.length - digits;
   return `${sign}${padded.slice(0, cut)}.${padded.slice(cut)}`;
-}
-
-function formatFixedQuote(n: number): string {
-  return n.toFixed(4);
 }
 
 function toIdOut(id: string): number | string {
