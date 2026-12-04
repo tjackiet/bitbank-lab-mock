@@ -383,7 +383,7 @@ describe("POST /v1/user/spot/order", () => {
    *
    * **`price` を守っているのは `placeOrder` の `refPrice <= 0` 1 行だけである。**
    * `src/schemas/requests.ts` は `amount` に `refine((n) => n > 0)` を持つのに
-   * `price` には持たないので（`price: numStr.optional()`）、0 はスキーマを素通りする。
+   * `price` には持たないので（`price: bodyNumber.optional()`）、0 はスキーマを素通りする。
    * その 1 行を `< 0` に変えると**価格 0 の注文が `success: 1` で通り、ロック額も 0 になる**
    * ——それでも 458 件が 1 件も落ちなかった（隔離コピーで実測）。
    *

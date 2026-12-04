@@ -388,6 +388,26 @@ describe("defaultFetchCandles: 公式の応答形の検証", () => {
     if (!r.success) expect(r.error).toContain("candles parse");
   });
 
+  // 数値として読めない値を NaN の足にして黙って捨てず、取得の失敗にする。
+  it.each([
+    ["open が数値でない文字列", ["abc", "110", "90", "105", "1.5", at]],
+    ["close が空文字", ["100", "110", "90", "", "1.5", at]],
+    ["volume が 16 進表記", ["100", "110", "90", "105", "0x10", at]],
+    ["high が真偽値", ["100", true, "90", "105", "1.5", at]],
+  ])("rejects an ohlcv value that is not a decimal number: %s", async (_name, ohlcv) => {
+    const r = await run(response([{ type: "1min", ohlcv: [ohlcv], timestamp: at }]));
+    expect(r.success).toBe(false);
+    if (!r.success) expect(r.error).toContain("candles parse");
+  });
+
+  it("reads ohlcv values given as JSON numbers", async () => {
+    const r = await run(
+      response([{ type: "1min", ohlcv: [[100, 110, 90, 105, 1.5, at]], timestamp: at }]),
+    );
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data[0]).toMatchObject({ open: 100, close: 105, vol: 1.5 });
+  });
+
   // 要求は常に 1min。`BITBANK_PUBLIC_BASE_URL` の差し替え先が別の足を返したとき、
   // 1 分足として約定判定に流さない。
   it("rejects a response whose type is not the requested candle type", async () => {

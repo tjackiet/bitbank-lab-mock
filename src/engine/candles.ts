@@ -1,5 +1,6 @@
 import { fetch as undiciFetch } from "undici";
 import { z } from "zod";
+import { parseDecimalNumber } from "./precision.ts";
 import type { FetchCandles, Result } from "./types.ts";
 
 export type FetchImpl = (url: string) => Promise<{
@@ -42,14 +43,16 @@ export function isValidCandle(c: Candle): boolean {
   return low <= open && open <= high && low <= close && close <= high;
 }
 
-/** 公式は string だが number も受ける。意図した緩さなので狭めない。 */
-const numStr = z.union([z.number(), z.string().transform((s) => Number(s))]);
+/** 公式は string だが number も受ける。文字列は 10 進表記だけを数値として読む。 */
+const ohlcvValue = z.preprocess(parseDecimalNumber, z.number().finite());
 
 const CandlestickSchema = z.object({
   candlestick: z.array(
     z.object({
       type: z.string(),
-      ohlcv: z.array(z.tuple([numStr, numStr, numStr, numStr, numStr, z.number()])),
+      ohlcv: z.array(
+        z.tuple([ohlcvValue, ohlcvValue, ohlcvValue, ohlcvValue, ohlcvValue, z.number()]),
+      ),
       // 値は使わないが、公式の必須フィールドの欠落を検出するために宣言する。
       timestamp: z.number(),
     }),

@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { type Candle, isValidCandle, isValidCandleTimestamp } from "../engine/candles.ts";
 import { MAX_LOOKBACK_MS, ONE_MIN_MS, runTick } from "../engine/match.ts";
-import { fitsDigits, precisionOf } from "../engine/precision.ts";
+import { fitsDigits, parseDecimalNumber, precisionOf } from "../engine/precision.ts";
 import {
   freshState,
   isActive,
@@ -223,16 +223,17 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
       const raw = asRecord(body.candle);
       if (!raw) return reply.code(400).send({ error: "INVALID_CANDLE" });
       candle = {
-        open: Number(raw.open),
-        high: Number(raw.high),
-        low: Number(raw.low),
-        close: Number(raw.close),
-        vol: Number(raw.vol ?? 0),
-        // Number(null) は 0（1970 年の足）になるので、null も省略として扱う。
-        timestamp: raw.timestamp == null ? bounds.defaultTimestamp : Number(raw.timestamp),
+        open: parseDecimalNumber(raw.open),
+        high: parseDecimalNumber(raw.high),
+        low: parseDecimalNumber(raw.low),
+        close: parseDecimalNumber(raw.close),
+        vol: parseDecimalNumber(raw.vol ?? 0),
+        // vol と同じく、null も省略として扱う。
+        timestamp:
+          raw.timestamp == null ? bounds.defaultTimestamp : parseDecimalNumber(raw.timestamp),
       };
     } else if (body.price !== undefined) {
-      const price = Number(body.price);
+      const price = parseDecimalNumber(body.price);
       candle = syntheticCandle(price, bounds.defaultTimestamp);
     } else {
       return reply.code(400).send({ error: "INVALID_CANDLE" });
@@ -334,7 +335,7 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
 
     const remaining = remainingOf(order);
     const digits = precisionOf(order.pair);
-    const price = body.price === undefined ? order.price : Number(body.price);
+    const price = body.price === undefined ? order.price : parseDecimalNumber(body.price);
     if (price == null || !Number.isFinite(price) || price <= 0) {
       return reply.code(400).send({ error: "INVALID_PRICE" });
     }
@@ -344,7 +345,7 @@ export const controlRoutes: FastifyPluginAsync<ControlRouteOptions> = async (fas
 
     let amount = remaining;
     if (body.amount !== undefined) {
-      const requested = Number(body.amount);
+      const requested = parseDecimalNumber(body.amount);
       if (!Number.isFinite(requested) || requested <= 0) {
         return reply.code(400).send({ error: "INVALID_AMOUNT", remaining });
       }

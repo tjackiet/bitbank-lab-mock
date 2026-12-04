@@ -1,19 +1,12 @@
 import { z } from "zod";
-
-/** `\d+\.?\d*` にしない。小数点の無い長い数字列で、判定が桁数の 2 乗の時間になる。 */
-const DECIMAL_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+import { parseDecimalNumber } from "../engine/precision.ts";
 
 /** z.coerce.number() は使わない。true や [0.5] まで数として受けてしまう。 */
-function parseBodyNumber(v: unknown): number {
-  if (typeof v === "number") return v;
-  if (typeof v === "string" && DECIMAL_NUMBER.test(v.trim())) return Number(v);
-  return Number.NaN;
-}
-const numStr = z.preprocess(parseBodyNumber, z.number().finite());
+const bodyNumber = z.preprocess(parseDecimalNumber, z.number().finite());
 /** null と空文字は未指定として扱う（isMissing() と同じ線引き）。 */
 const optionalPrice = z.preprocess(
   (v) => (v === null || v === "" ? undefined : v),
-  numStr.optional(),
+  bodyNumber.optional(),
 );
 const idValue = z.union([z.number(), z.string().min(1)]);
 
@@ -32,7 +25,7 @@ const queryCount = queryNum.pipe(
 
 export const CreateOrderRequestSchema = z.object({
   pair: z.string().min(1),
-  amount: numStr.refine((n) => n > 0, "amount must be > 0"),
+  amount: bodyNumber.refine((n) => n > 0, "amount must be > 0"),
   price: optionalPrice,
   side: z.enum(["buy", "sell"]),
   type: z.enum(["market", "limit"]),

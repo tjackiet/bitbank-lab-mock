@@ -450,6 +450,40 @@ describe("/_control routes", () => {
     expect(JSON.stringify(store.state())).toBe(before);
   });
 
+  // Number() で読むと true は 1、"0x10" は 16、[0.0005] は 0.0005 になり、約定してしまう。
+  it.each([
+    ["price が true", { price: true }, "INVALID_PRICE"],
+    ["price が 16 進表記", { price: "0x10" }, "INVALID_PRICE"],
+    ["price が配列", { price: [16] }, "INVALID_PRICE"],
+    ["amount が配列", { amount: [0.0005] }, "INVALID_AMOUNT"],
+    ["amount が true", { amount: true }, "INVALID_AMOUNT"],
+  ])(
+    "fill は数値として読めない %s を受け付けず、状態を変えない",
+    async (_label, payload, error) => {
+      const { fastify, store } = await setup();
+      const before = JSON.stringify(store.state());
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/_control/orders/1/fill",
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error });
+      expect(JSON.stringify(store.state())).toBe(before);
+    },
+  );
+
+  it("fill は 10 進表記の文字列の price と amount を数値として読む", async () => {
+    const { fastify, store } = await setup();
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/orders/1/fill",
+      payload: { price: "4900000", amount: "0.0005" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(store.state().trades).toMatchObject([{ price: 4_900_000, amount: 0.0005 }]);
+  });
+
   it("returns 400 when price is not a finite positive number", async () => {
     const { fastify } = await setup();
     const res = await fastify.inject({
@@ -666,6 +700,44 @@ describe("/_control routes", () => {
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: "INVALID_CANDLE" });
     expect(activeOrders(store.state())).toHaveLength(1);
+  });
+
+  it.each([
+    ["price が true", { price: true }],
+    ["price が 16 進表記", { price: "0x3e8" }],
+    ["price が空文字", { price: "" }],
+    ["足の値が真偽値", { candle: { open: true, high: true, low: true, close: true } }],
+    ["足の値が配列", { candle: { open: [1], high: [1], low: [1], close: [1] } }],
+    ["足の vol が空文字", { candle: { open: 1, high: 1, low: 1, close: 1, vol: "" } }],
+    [
+      "足の timestamp が 16 進表記",
+      { candle: { open: 1, high: 1, low: 1, close: 1, timestamp: "0x1" } },
+    ],
+  ])("tick は数値として読めない %s を受け付けず、状態を変えない", async (_label, payload) => {
+    const { fastify, store } = await setup();
+    const before = JSON.stringify(store.state());
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/tick",
+      payload: { pair: "btc_jpy", ...payload },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "INVALID_CANDLE" });
+    expect(JSON.stringify(store.state())).toBe(before);
+  });
+
+  it("tick は 10 進表記の文字列の足を数値として読む", async () => {
+    const { fastify, store } = await setup();
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/_control/tick",
+      payload: {
+        pair: "btc_jpy",
+        candle: { open: "5000000", high: "5000000", low: "4900000", close: "4950000", vol: "1.5" },
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(store.state().trades).toHaveLength(1);
   });
 
   // Date の表現範囲を超える timestamp は有限でも足として使えない。runTick の

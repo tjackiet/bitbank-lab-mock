@@ -94,13 +94,13 @@ describe("クエリの数値（queryNum / queryCount）", () => {
 });
 
 /**
- * 本文側の数値（`numStr`）はクエリ側と規則が違う。
+ * 本文側の数値（`bodyNumber`）はクエリ側と規則が違う。
  *
  * **空文字をここで落としていない**のは、欠落と空文字を `isMissing()` が先に `3000x` で
  * 拾うので、ここへ来ないためである（`src/schemas/requests.ts` の `queryNum` の項）。
  * 規則が違うこと自体を固定しておかないと、片方に寄せる変更が黙って通る。
  */
-describe("本文の数値（numStr）", () => {
+describe("本文の数値（bodyNumber）", () => {
   const base = { pair: "btc_jpy", side: "buy", type: "limit" } as const;
 
   it("数値でも文字列でも受ける", () => {
