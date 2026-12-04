@@ -310,7 +310,8 @@ function toMinimumUnits(n: number, digits: number, genuineDigits: number): bigin
 /** 倍精度の乗算を挟まず bigint で桁を合わせる。指数表記（1e+21）でも整数部を削らないため。 */
 function truncateDecimal(text: string, digits: number): bigint {
   const parts = DECIMAL_PARTS.exec(text);
-  if (!parts) return 0n;
+  // 有限の数の toString() は必ずこの形になる。外れたら 0 と表示せず、誤りとして止める。
+  if (!parts) throw new Error(`truncateDecimal: unexpected number text ${JSON.stringify(text)}`);
   const [, sign, int, frac = "", exp = "0"] = parts;
   const mantissa = BigInt(int + frac);
   const shift = Number(exp) - frac.length + digits;
