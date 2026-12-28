@@ -11,16 +11,18 @@ import {
 import { CreateOrderRequestSchema } from "../schemas/requests.ts";
 import { type Envelope, ErrorCode, type ErrorCodeValue, err, ok } from "./envelope.ts";
 import { formatOrder } from "./format.ts";
-import { asRecord, createOrderParamErrorCode, isMissing } from "./params.ts";
+import {
+  asRecord,
+  createOrderParamErrorCode,
+  isMissing,
+  unsupportedCreateOrderCode,
+} from "./params.ts";
 
 /** 公式のエラー文言にある固定値なので設定可能にしない。MAX_CANCEL_ORDER_IDS とは別の制限で、連動させない。 */
 export const MAX_ACTIVE_ORDERS = 30;
 
 /** 並びは params.ts の CREATE_ORDER_PARAM_ORDER とそろえる。 */
-function missingCreateOrderCode(body: unknown): ErrorCodeValue | null {
-  const b = asRecord(body);
-  // 本文が object でなければフィールドを特定できないので 20003 を返す。
-  if (!b) return ErrorCode.INVALID_PARAMETER;
+function missingCreateOrderCode(b: Record<string, unknown>): ErrorCodeValue | null {
   if (isMissing(b.pair)) return ErrorCode.MISSING_ASSET;
   if (isMissing(b.amount)) return ErrorCode.MISSING_AMOUNT;
   if (isMissing(b.side)) return ErrorCode.MISSING_SIDE;
@@ -53,16 +55,22 @@ function mapPlaceError(error: TransitionErrorCode): Envelope<never> {
 
 export const createOrderRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/v1/user/spot/order", async (request) => {
-    const missing = missingCreateOrderCode(request.body);
+    const body = asRecord(request.body);
+    // 本文が object でなければフィールドを特定できないので 20003 を返す。
+    if (!body) return err(ErrorCode.INVALID_PARAMETER);
+    const missing = missingCreateOrderCode(body);
     if (missing !== null) {
       return err(missing);
     }
-    const parsed = CreateOrderRequestSchema.safeParse(request.body);
+    const parsed = CreateOrderRequestSchema.safeParse(body);
     if (!parsed.success) {
       const code = createOrderParamErrorCode(parsed.error.issues.map((i) => i.path[0]));
       return err(code ?? ErrorCode.INVALID_PARAMETER);
     }
     const { pair, side, type } = parsed.data;
+    // スキーマは知らないキーを落とすので、落とす前の本文を見る。type の検査より後に置き、既存の 5 項目のコードを変えない。
+    const unsupported = unsupportedCreateOrderCode(body, type);
+    if (unsupported !== null) return err(unsupported);
     // 文字種の検査（pairAssets）は、外向きの足取得 URL に .. や ? を入れないため。
     if (!pairAssets(pair) || !isKnownPair(pair)) return err(ErrorCode.INVALID_ASSET);
     // 発注停止は新規発注だけに効かせる。公式は取消の停止を別のフラグで定めるので、取消と照会には置かない。

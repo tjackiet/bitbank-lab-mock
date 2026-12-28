@@ -400,6 +400,10 @@ API ドキュメントのペア一覧（62 ペア）に無いペアには、照�
 | 指値の `price` が上限を超える | `40020` | `POST order` |
 | `side` が `buy` / `sell` のどちらでもない | `40021` | `POST order` |
 | `type` が `limit` / `market` のどちらでもない | `40024` | `POST order` |
+| `position_side` がある | `40164` | `POST order` |
+| `post_only` が真偽値でない、または指値で `true` | `40113` | `POST order` |
+| 成行で `post_only` が `true` | `40114` | `POST order` |
+| `trigger_price` がある | `40112` | `POST order` |
 | `pair` が文字列でない | `40017` | `POST order` / `GET order` |
 | `order_id` が id として読めない | `40013` | `cancel_order` |
 | `order_ids` が id の空でない配列でない | `40014` | `cancel_orders` |
@@ -417,18 +421,19 @@ API ドキュメントのペア一覧（62 ペア）に無いペアには、照�
   1. 本文が object でない（`20003`）
   2. 必須のフィールドが無い
   3. 値の型や範囲が不正（数値として読めない、`amount` が 0 以下、`side` / `type` が選択肢に無い）
-  4. 存在しないペア（`40017`）
-  5. 発注停止のペア（`70017`）
-  6. 桁あふれ
-  7. 未約定の注文の上限（`60011`）
-  8. 注文として成立しない値（指値の `price` が 0 以下など）、残高不足
-- 同じ段階の中では、`pair`、`amount`、`side`、`type`、`price` の順で最初に当たったフィールドのコードを返す。段階が違えば、この順にはならない。たとえば `amount` が無く `pair` が文字列でないリクエストには、`pair` の `40017` ではなく、欠落の `30001` を返す
-- フィールドの順は rest-api.md のパラメータ表の並びである。段階の順も含めて、実 API の優先順かどうかは確認できていない
+  4. 実装していない項目の指定（`position_side` / `post_only: true` / `trigger_price`。「発注で受け付けない項目」節）
+  5. 存在しないペア（`40017`）
+  6. 発注停止のペア（`70017`）
+  7. 桁あふれ
+  8. 未約定の注文の上限（`60011`）
+  9. 注文として成立しない値（指値の `price` が 0 以下など）、残高不足
+- 段階 2 と 3 の中では、`pair`、`amount`、`side`、`type`、`price` の順で最初に当たったフィールドのコードを返す。段階が違えば、この順にはならない。たとえば `amount` が無く `pair` が文字列でないリクエストには、`pair` の `40017` ではなく、欠落の `30001` を返す
+- フィールドの順は、rest-api.md のパラメータ表の並びから `price` を最後に移したものである。`price` の欠落を調べるのは `type` が `limit` のときだけなので、`type` の後に置いている。段階の順も含めて、実 API の優先順かどうかは確認できていない
 - `cancel_order` / `cancel_orders` で id と `pair` が同時に不正なときは、id のコードを返す
 
 リクエストそのものを受け付けないコードが 3 つある。`cancel_orders` の件数超過は `40015`（「一括取消の件数上限」節）、未約定の注文が 30 本ある口座からの新規発注は `60011`（「同時未約定注文の上限」節）、発注停止のペアへの新規発注は `70017`（「ペア」節）である。
 
-`20003` は、API ドキュメントでは ACCESS-KEY が無いことを表す（"ACCESS-KEY not found."）。モックはこのコードを、どのフィールドの問題かを特定できない不正値にも使う。API ドキュメントと違う意味で使うコードはこれだけである。上の表で `20003` を返す 4 つの理由は次のとおり。
+`20003` は、API ドキュメントでは ACCESS-KEY が無いことを表す（"ACCESS-KEY not found."）。モックはこのコードを、どのフィールドの問題かを特定できない不正値にも使う。API ドキュメントと別の意味で使うコードはこれだけである。`40024` と `40164` / `40112` / `40113` は、指すフィールドは API ドキュメントどおりだが、実 API で有効な値にも返す（「発注で受け付けない項目」節）。上の表で `20003` を返す 4 つの理由は次のとおり。
 
 - 本文が object でないときは、どのフィールドの問題かを言えない
 - `cancel_order` / `cancel_orders` は `pair` の欠落を先に検査しない。そのため、`pair` の欠落（API ドキュメントでは `30009`）と不正値（同 `40017`）を区別できない。`POST order` と `GET order` は欠落を先に `30009` で返すので、不正値に `40017` を返せる
@@ -461,7 +466,7 @@ API ドキュメントのペア一覧（62 ペア）に無いペアには、照�
 - 成行の `price`: 省く。約定した価格は `average_price` で返す
 
 - **根拠**: API ドキュメント（REST API）の Fetch order information の応答表。`price` は「type = `limit` または `stop_limit` 時のみ」、`post_only` は「type = `limit` 時のみ」と、別々の条件で定義されている
-- **実 API との差異**: post only、有効期限、注文訂正を実装していない。`post_only` が `true` になる経路は無い。実 API には `post_only` の扱いが変わる条件がある。`circuit_break_info.mode` が `NONE` 以外のとき、`post_only` は `false` として扱われる（`rest-api.md:405`。「サーキットブレーカー時の成行制限」節）
+- **実 API との差異**: post only、有効期限、注文訂正を実装していない。発注の `post_only: true` はエラーにするので（「発注で受け付けない項目」節）、`post_only` が `true` になる経路は無い。実 API には `post_only` の扱いが変わる条件がある。`circuit_break_info.mode` が `NONE` 以外のとき、`post_only` は `false` として扱われる（`rest-api.md:405`。「サーキットブレーカー時の成行制限」節）
 - **推測**: はい（値が常に false であること）。いいえ（フィールドを出す条件は API ドキュメントどおり）
   - モック独自: post only・有効期限を実装せず、`post_only` を常に `false` で返す
 - **利用側への影響**: これらの値で処理を分岐しない
@@ -543,13 +548,48 @@ API ドキュメントの応答表にあっても、モックが実装してい�
 - 注文: `position_side` / `triggered_at` / `trigger_price`
 - 約定: `position_side` / `profit_loss` / `interest`
 
-private stream の `spot_order_new` / `spot_order` / `spot_trade` も同じである。
+private stream の `spot_order_new` / `spot_order` / `spot_trade` も同じである。発注のリクエストに `position_side` や `trigger_price` を付けたときの扱いは、「発注で受け付けない項目」節にある。
 
 - **根拠**: API ドキュメント（REST API）の各応答表。`position_side` は "only for margin trading"、`triggered_at` / `trigger_price` は "present only if type = `stop`, `stop_limit`, `take_profit`, `stop_loss`" と条件が明記されている。private stream の表も、注文の 3 つは英語版・日本語版とも `| undefined` である（`private-stream.md:125,127,133` / `private-stream_JP.md:126,128,134`）。約定の 3 つは、英語版が `| undefined`（`private-stream.md:256,260-261`）、日本語版が `| null`（`private-stream_JP.md:257,261-262`）で食い違っている。モックは REST の表（英語版・日本語版とも `| undefined`）と private stream の英語版に合わせている
 - **実 API との差異**: `profit_loss` / `interest` は、型が `string | undefined` と書かれているだけで、省く条件が明記されていない。信用取引の項目なので、現物では出ないと判断した
 - **推測**: はい（`profit_loss` / `interest` を出さない判断）。いいえ（その他は API ドキュメントの条件どおり）
   - 未確認: 実 API は、現物の trade に `profit_loss` / `interest` のキーを含めるか
 - **利用側への影響**: これらのキーがあることを前提にしない。キーが無いのは未実装のためで、値が 0 という意味ではない
+
+### 発注で受け付けない項目
+
+`POST /v1/user/spot/order` の `position_side`、`trigger_price`、`post_only: true` は受け付けず、エラーを返す。信用取引、逆指値、Post Only を実装していないためである。無視して受け付けると、信用取引のつもりの注文が現物の注文として成立する。
+
+| 本文 | コード |
+| --- | --- |
+| `position_side` がある（`long` / `short` でも、ほかの値でも） | `40164` |
+| `post_only` が真偽値でない（`"true"` / `"false"` / `1` など） | `40113` |
+| 指値で `post_only` が `true` | `40113` |
+| 成行で `post_only` が `true` | `40114` |
+| `trigger_price` がある（`type` にも値にも関係なく） | `40112` |
+
+- `post_only: false` は、指値でも成行でも受け付ける。既定値と同じである。応答に `post_only` が出るのは指値だけで、値は `false` である。成行の応答には `post_only` が無い（「注文の固定フィールド」節）
+- 3 つとも、`null` と空文字は未指定として扱う（必須のフィールドの欠落と同じ線引き）。空白だけの文字列は未指定にしない
+- `post_only` は JSON の真偽値だけを読む。文字列の `"false"` にも `40113` を返す
+- 複数が同時にあるときは、`position_side`、`post_only`、`trigger_price` の順で最初に当たったコードを返す
+- 検査するのは、必須のフィールドの欠落と、`pair` / `amount` / `side` / `type` / `price` の型や範囲の検査の後、ペアの検査の前である（「エラーコード」節の段階の一覧）。`type: "stop"` に `trigger_price` を付けた発注には、`type` の `40024` を返す
+- エラーを返すときは状態を変えない。市場モードの約定の判定も、成行の価格の取得も行わない
+- 見るのはこの 3 つの名前だけである。綴りの違うキー（`postOnly` など）や、API ドキュメントに無いキーは、エラーにせず無視する
+- 応答は、ほかのエラーと同じ共通形式で、`code` だけを返す。モックが実装していない項目であることを示すフィールドは足さない
+
+- **根拠**: API ドキュメント（REST API）の Create new order のパラメータ表に、`position_side`（`long` or `short`）、`post_only`（boolean。"`true` can be specified only if type = `limit`. default `false`"）、`trigger_price` がある（`rest-api.md:377` / `379` / `380`、`rest-api_JP.md:385` / `387` / `388`）。コードは errors.md の `40112` "Invalid trigger price."、`40113` "Invalid post_only."、`40114` "post_only can not be specified with such order type."、`40164` "Invalid position side." である（`errors.md:120-122` / `145`）。日本語版も同じ行にあり、「トリガー価格が不正です」「post_only値が不正です」「Post Onlyはご指定の注文タイプでは指定できません」「ポジション区分が不正です」と、英語版と食い違わない。エラーの応答が `code` だけを持つことは errors.md の冒頭の例にある。いずれもコミット `0badd680`。成行の `post_only: true` に返す `40114` は、パラメータ表の説明と errors.md の意味どおりである。ほかは、実装していない機能の項目に、その項目のコードを当てたモックの判断である。実 API で有効な `type: "stop"` に `40024` を返すのと同じ考え方である（「エラーコード」節）
+- **実 API との差異**: 実 API は、信用取引の注文、逆指値の注文、Post Only の指値を受け付ける。モックはどれもエラーにする。errors.md には信用取引に関わるコードがほかにもある（`40167` "Can not be margin trading with such pair."、`50058` "Margin trading review has not been completed."）。モックは、原因のフィールドを指す `40164` を返す。これらの入力に実 API が何を返すかは測っていない。発注は実際の注文になるためである。`post_only` を指定した注文がすぐ約定する価格だったときの扱いも、API ドキュメントに書かれていない
+- **推測**: はい（コードの選択と、`null`・空文字の扱い）。成行の `post_only: true` に返す `40114` は API ドキュメントの記述どおりだが、実 API では測っていない
+  - 未確認: `type` が `limit` / `market` の発注に `trigger_price` を付けたとき、実 API は無視するか、エラーを返すか
+  - 未確認: 信用取引を利用していない口座から `position_side` を付けて発注したとき、実 API は何番のコードを返すか
+  - 未確認: `post_only` が真偽値でない発注に、実 API は `40113` を返すか
+  - 未確認: 成行の発注に `post_only: true` を付けたとき、実 API は `40114` を返すか
+  - 未確認: 実 API は、`position_side` / `post_only` / `trigger_price` の `null` や空文字を未指定として扱うか
+  - モック独自: 信用取引を実装せず、`position_side` が `long` / `short` でも `40164` を返す
+  - モック独自: 逆指値を実装せず、`trigger_price` があれば `type` に関係なく `40112` を返す
+  - モック独自: Post Only を実装せず、指値の `post_only: true` に `40113` を返す
+  - モック独自: `null` と空文字を未指定として扱い、綴りの違うキーは検査しない
+- **利用側への影響**: 信用取引、逆指値、Post Only を使う処理は、このモックでは試せない。発注がエラーになる。`40164` / `40112` / `40113` は、値の誤りのほかに、モックが実装していない項目を送ったときにも返る。応答からはどちらかを区別できない。実 API が同じ入力に同じコードを返すことを前提にしない。`post_only` は JSON の真偽値で送る。使わない項目は、キーごと省くか `null` にする
 
 ### 配列の包み方
 
@@ -626,7 +666,7 @@ private stream の `spot_order_new` / `spot_order` / `spot_trade` も同じで�
 
 実装していない。モックはサーキットブレーカーの状態を持たず、成行注文を常に受け付ける。
 
-実 API は、`circuit_break_info.mode` が `NONE` 以外のとき、成行注文に `70020` を返す。同じ条件で、`post_only` も `false` として扱う。モックは `post_only` も実装しておらず、値は常に `false` である（「注文の固定フィールド」節）。
+実 API は、`circuit_break_info.mode` が `NONE` 以外のとき、成行注文に `70020` を返す。同じ条件で、`post_only` も `false` として扱う。モックは `post_only` も実装しておらず、値は常に `false` である（「注文の固定フィールド」節）。発注の `post_only: true` はエラーにする（「発注で受け付けない項目」節）。
 
 - **根拠**: `rest-api.md:403-405`（Create new order の Caveat）に 2 項目ある。`rest-api.md:404` "Except for `circuit_break_info.mode` is `NONE`, market order are restricted. If restricted, it returns 70020 error code." と、`rest-api.md:405` "`post_only` option is treated as `false` except, `circuit_break_info.mode` is `NONE`." である。日本語版 `rest-api_JP.md:411-413` も同じ内容である。`70020` の定義は `errors.md:228` "Market order has been temporarily restricted."（日本語版 `errors_JP.md:228`）。いずれもコミット `0badd680`。`circuit_break_info` は公開 API にある。`public-api.md:353` の `GET /{pair}/circuit_break_info` は、`mode` を `NONE` / `CIRCUIT_BREAK` / `FULL_RANGE_CIRCUIT_BREAK` / `RESUMPTION` / `LISTING` の 5 つと定義している。制限が掛かるのは `NONE` 以外の 4 つである。同じモードでは板情報（Depth）の応答の形も変わる（`public-api.md:186` / `191`）
 - **実 API との差異**: モックは成行を常に受け付け、サーキットブレーカー中の制限を再現しない。実装していない理由は 3 つある。互換を主張する範囲は指値だけで、成行はその外にある。再現するには公開 API の `circuit_break_info` を取得する必要があるが、モックは公開 API を実装していない。`/_control/` からモードを指定する方法は、使う人のいない条件のために操作を増やすことになる。`post_only` の Caveat も実装していない
@@ -732,6 +772,8 @@ ACCESS-NONCE 方式は、前回受け付けた nonce より大きい値を求め
 id は値の型まで検査する。`order_id` が 10 進の数字として読めなければ `40013`、`order_ids` が id の空でない配列でなければ `40014`、`pair` が文字列でなければ `40017` を返す。取消（`cancel_order` / `cancel_orders`）の `order_id` と `order_ids` も同じである。取消の `pair` が不正なときは `20003` を返す（「エラーコード」節）。
 
 発注の `amount` と `price` は、数値か 10 進表記の文字列だけを受け付ける。符号、小数点、指数は使える（`"0.001"` / `".5"` / `"1e-3"` / `0.001`）。文字列の前後の空白は無視する。真偽値、配列、オブジェクト、10 進表記でない文字列（`"0x10"` / `"0b11"` / `"1,000"`）には、`amount` なら `40001`、`price` なら `40020` を返す。成行注文に付けた `price: null` と `price: ""` は未指定として扱う。
+
+発注の `post_only` は JSON の真偽値だけを受け付け、文字列や数値には `40113` を返す。`position_side` / `post_only` / `trigger_price` の `null` と空文字は、未指定として扱う（「発注で受け付けない項目」節）。
 
 絞り込みの数値パラメータは、この規則の対象外である。文字列を JavaScript の `Number()` で数値にする（「絞り込みパラメータの不正値」節）。`/_control/` のうち、fill の `price` / `amount`、tick の `price` / 足の値、reset の `initialJpy` / `balances` の値は、この規則と同じに読む。clock と faults は数値だけを受け付け、文字列の数値は読まない（「control の fill / tick 検証」節、「REST の障害注入」節）。
 

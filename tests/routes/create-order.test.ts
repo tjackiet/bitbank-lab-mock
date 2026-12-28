@@ -1237,3 +1237,168 @@ describe("大きな数量の桁の判定", () => {
     else expect(body.data.code).toBe(40001);
   });
 });
+
+/**
+ * 信用取引（position_side）、Post Only（post_only: true）、逆指値（trigger_price）は実装していない。
+ * 黙って落とすと、信用の注文が現物として通る。コードの選び方は docs/fidelity.md の「発注で受け付けない項目」節。
+ */
+describe("実装していない項目の指定はエラーにする", () => {
+  const build = setupBuildTestServer();
+
+  /** 1 件送ってコードを返す。通ったら "success:1" を返す。エラーのときは注文が増えていないことも見る。 */
+  const post = async (payload: Record<string, unknown>) => {
+    const { fastify, store } = await build(buildState({ balances: { jpy: 10_000_000, btc: 1 } }), {
+      btc_jpy: [candle(Date.now() - 60_000, 5_000_000, 5_000_000, 5_000_000, 5_000_000)],
+    });
+    const res = await fastify.inject({ method: "POST", url: "/v1/user/spot/order", payload });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { success: number; data: { code?: number; post_only?: boolean } };
+    if (body.success === 0) {
+      expect(Object.keys(body.data)).toEqual(["code"]);
+      expect(store.state().orders).toEqual([]);
+    }
+    return body.success === 1 ? "success:1" : body.data.code;
+  };
+
+  const limit = { pair: "btc_jpy", amount: "0.001", price: "5000000", side: "buy", type: "limit" };
+  const market = { pair: "btc_jpy", amount: "0.001", side: "buy", type: "market" };
+
+  it.each([["long"], ["short"], ["bogus"], [" "], [false], [0], [{}]])(
+    "position_side: %j は 40164",
+    async (v) => {
+      expect(await post({ ...limit, position_side: v })).toBe(40164);
+      expect(await post({ ...market, position_side: v })).toBe(40164);
+    },
+  );
+
+  it.each([["4900000"], [4_900_000], ["abc"], [" "], [false], [0]])(
+    "trigger_price: %j は、指値でも成行でも 40112",
+    async (v) => {
+      expect(await post({ ...limit, trigger_price: v })).toBe(40112);
+      expect(await post({ ...market, trigger_price: v })).toBe(40112);
+    },
+  );
+
+  it("post_only: true は、指値なら 40113、成行なら 40114", async () => {
+    expect(await post({ ...limit, post_only: true })).toBe(40113);
+    expect(await post({ ...market, post_only: true })).toBe(40114);
+  });
+
+  it("post_only: false は通し、応答の post_only も false", async () => {
+    const { fastify } = await build(buildState({ balances: { jpy: 10_000_000 } }));
+    const res = await fastify.inject({
+      method: "POST",
+      url: "/v1/user/spot/order",
+      payload: { ...limit, post_only: false },
+    });
+    const body = res.json() as { success: number; data: { post_only?: boolean } };
+    expect(body.success).toBe(1);
+    expect(body.data.post_only).toBe(false);
+    // 成行の false も通す。API ドキュメントが制限しているのは true だけ。
+    expect(await post({ ...market, post_only: false })).toBe("success:1");
+  });
+
+  // 文字列の "false" を真偽値として読まない。成行でも 40114 ではなく、値の不正の 40113。
+  it.each([["true"], ["false"], [1], [0], [" "], [[]], [{}]])(
+    "真偽値でない post_only: %j は 40113",
+    async (v) => {
+      expect(await post({ ...limit, post_only: v })).toBe(40113);
+      expect(await post({ ...market, post_only: v })).toBe(40113);
+    },
+  );
+
+  // isMissing() と同じ線引き。成行に付けた price: null / "" と扱いをそろえる。
+  it.each([[null], [""]])("%j は 3 項目とも未指定として通す", async (v) => {
+    expect(await post({ ...limit, position_side: v, post_only: v, trigger_price: v })).toBe(
+      "success:1",
+    );
+    expect(await post({ ...market, position_side: v, post_only: v, trigger_price: v })).toBe(
+      "success:1",
+    );
+  });
+
+  it("3 項目が同時にあるときは position_side → post_only → trigger_price の順", async () => {
+    const all = { position_side: "long", post_only: true, trigger_price: "1" };
+    expect(await post({ ...limit, ...all })).toBe(40164);
+    expect(await post({ ...limit, ...all, position_side: undefined })).toBe(40113);
+    expect(await post({ ...limit, ...all, position_side: undefined, post_only: false })).toBe(
+      40112,
+    );
+  });
+
+  it("欠落と、既存の 5 項目の不正値のコードが先に返る", async () => {
+    const all = { position_side: "long", post_only: true, trigger_price: "1" };
+    expect(await post({ ...limit, ...all, amount: undefined })).toBe(30001);
+    expect(await post({ ...limit, ...all, price: undefined })).toBe(30012);
+    expect(await post({ ...limit, ...all, side: "x" })).toBe(40021);
+    expect(await post({ ...limit, ...all, price: "x" })).toBe(40020);
+    // 逆指値の type は今までどおり 40024。trigger_price の 40112 にはならない。
+    expect(await post({ ...limit, type: "stop", trigger_price: "4900000" })).toBe(40024);
+    expect(await post({ ...limit, type: "stop_limit", post_only: true })).toBe(40024);
+  });
+
+  it("存在しないペア、発注停止のペア、桁あふれ、残高不足より先に返る", async () => {
+    const extra = { position_side: "long" };
+    expect(await post({ ...limit, ...extra, pair: "xxx_yyy" })).toBe(40164);
+    expect(await post({ ...limit, ...extra, pair: "xrp_btc" })).toBe(40164);
+    expect(await post({ ...limit, ...extra, amount: "0.00001" })).toBe(40164);
+    expect(await post({ ...limit, ...extra, amount: "1000" })).toBe(40164);
+    // 対照: 項目を外すと、それぞれのコードが返る。
+    expect(await post({ ...limit, pair: "xxx_yyy" })).toBe(40017);
+    expect(await post({ ...limit, pair: "xrp_btc" })).toBe(70017);
+    expect(await post({ ...limit, amount: "0.00001" })).toBe(40001);
+    expect(await post({ ...limit, amount: "1000" })).toBe(60001);
+  });
+
+  // 足を渡さないので、価格を取りに行けば 70001 になる。70001 は呼び出し側で結果不明として扱われる。
+  it("成行でも、価格を取りに行く前に返す", async () => {
+    const { fastify } = await build(buildState({ balances: { jpy: 10_000_000 } }));
+    const send = async (payload: Record<string, unknown>) => {
+      const res = await fastify.inject({ method: "POST", url: "/v1/user/spot/order", payload });
+      return (res.json() as { data: { code?: number } }).data.code;
+    };
+    expect(await send({ ...market, trigger_price: "1" })).toBe(40112);
+    expect(await send(market)).toBe(70001);
+  });
+
+  // 指値に当たる足を渡すので、検査が tick() より後ろにあれば、既存の注文が約定して状態が変わる。
+  it("エラーにするとき、market モードの約定も進めない", async () => {
+    const t0 = Date.now() - 120_000;
+    const { fastify, store } = await build(
+      buildState({
+        balances: { jpy: 10_000_000 },
+        lastTickAt: new Date(t0).toISOString(),
+        orders: [
+          buildOrder({
+            id: "1",
+            price: 5_000_000,
+            startAmount: 0.001,
+            orderedAt: new Date(t0).toISOString(),
+            updatedAt: new Date(t0).toISOString(),
+          }),
+        ],
+      }),
+      { btc_jpy: [candle(t0 + 60_000, 5_000_000, 5_000_000, 4_900_000, 4_950_000)] },
+    );
+    const before = structuredClone(store.state());
+    for (const extra of [{ position_side: "long" }, { post_only: true }, { trigger_price: "1" }]) {
+      const res = await fastify.inject({
+        method: "POST",
+        url: "/v1/user/spot/order",
+        payload: { ...limit, ...extra },
+      });
+      expect((res.json() as { success: number }).success).toBe(0);
+    }
+    expect(store.state()).toEqual(before);
+    // 対照: 項目の無い発注は tick() まで進み、既存の注文が約定する。
+    await fastify.inject({ method: "POST", url: "/v1/user/spot/order", payload: limit });
+    expect(store.state().trades).toHaveLength(1);
+  });
+
+  // 知らないキーは対象にしない。見るのは API ドキュメントのパラメータ表にある 3 つの名前だけ。
+  it("綴りの違うキーは今までどおり無視する", async () => {
+    expect(
+      await post({ ...limit, postOnly: true, triggerPrice: "1", positionSide: "long", foo: 1 }),
+    ).toBe("success:1");
+  });
+});
