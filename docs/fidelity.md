@@ -568,7 +568,7 @@ private stream の `spot_order_new` / `spot_order` / `spot_trade` も同じで�
 | 成行で `post_only` が `true` | `40114` |
 | `trigger_price` がある（`type` にも値にも関係なく） | `40112` |
 
-- `post_only: false` は、指値でも成行でも受け付ける。既定値と同じで、応答の `post_only` も `false` である（「注文の固定フィールド」節）
+- `post_only: false` は、指値でも成行でも受け付ける。既定値と同じである。応答に `post_only` が出るのは指値だけで、値は `false` である。成行の応答には `post_only` が無い（「注文の固定フィールド」節）
 - 3 つとも、`null` と空文字は未指定として扱う（必須のフィールドの欠落と同じ線引き）。空白だけの文字列は未指定にしない
 - `post_only` は JSON の真偽値だけを読む。文字列の `"false"` にも `40113` を返す
 - 複数が同時にあるときは、`position_side`、`post_only`、`trigger_price` の順で最初に当たったコードを返す
