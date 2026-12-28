@@ -40,6 +40,14 @@ describe("ErrorCode に載せる番号", () => {
     expect(ErrorCode.INVALID_ORDER_TYPE).toBe(40024);
   });
 
+  it("実装していない項目に返すコードが公式の番号どおり載っている", () => {
+    // 出典は errors.md（コミット 0badd680）の 120 / 121 / 122 / 145 行。
+    expect(ErrorCode.INVALID_TRIGGER_PRICE).toBe(40112);
+    expect(ErrorCode.INVALID_POST_ONLY).toBe(40113);
+    expect(ErrorCode.POST_ONLY_NOT_ALLOWED).toBe(40114);
+    expect(ErrorCode.INVALID_POSITION_SIDE).toBe(40164);
+  });
+
   it("番号が重複していない", () => {
     expect(new Set(values).size).toBe(values.length);
   });

@@ -49,6 +49,14 @@ export const ErrorCode = {
   INVALID_ORDER_SIDE: 40021,
   INVALID_SINCE: 40022,
   INVALID_ORDER_TYPE: 40024,
+  /** 発注の trigger_price に返す。逆指値を実装していないので、値が正しくても返す。 */
+  INVALID_TRIGGER_PRICE: 40112,
+  /** 真偽値でない post_only と、指値の post_only: true に返す。Post Only を実装していない。 */
+  INVALID_POST_ONLY: 40113,
+  /** 指値以外の post_only: true に返す。公式の意味どおりの使い方。 */
+  POST_ONLY_NOT_ALLOWED: 40114,
+  /** 発注の position_side に返す。信用取引を実装していないので、long / short にも返す。 */
+  INVALID_POSITION_SIDE: 40164,
   ORDER_NOT_FOUND: 50009,
   ALREADY_CANCELED: 50026,
   ALREADY_EXECUTED: 50027,

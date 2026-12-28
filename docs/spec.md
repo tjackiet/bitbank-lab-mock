@@ -134,7 +134,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 | メソッドとパス | 動作 |
 | --- | --- |
-| `POST /v1/user/spot/order` | 発注。`pair` / `amount` / `side` / `type` と、指値なら `price`。`amount` と `price` は 10 進の文字列か数値 |
+| `POST /v1/user/spot/order` | 発注。`pair` / `amount` / `side` / `type` と、指値なら `price`。`amount` と `price` は 10 進の文字列か数値。`position_side`、`trigger_price`、`post_only: true` を付けるとエラーを返す |
 | `GET /v1/user/spot/order` | 注文 1 件の照会。存在しない注文には `50009` |
 | `POST /v1/user/spot/orders_info` | 複数の注文の照会。存在しない id は結果に含めず、エラーにもしない。件数の上限は無い |
 | `GET /v1/user/spot/active_orders` | 未約定（`UNFILLED` / `PARTIALLY_FILLED`）の注文の一覧。`count` / `from_id` / `end_id` / `since` / `end` で絞り込む |
@@ -158,6 +158,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 | --- | --- |
 | 必須パラメータの欠落 | `pair` `30009` / `amount` `30001` / `price` `30012` / `side` `30013` / `type` `30015` / `order_id` `30006` / `order_ids` `30007` |
 | 不正な値 | `pair` `40017` / `amount` `40001` / `price` `40020` / `side` `40021` / `type` `40024` / `order_id` `40013` / `order_ids` `40014` |
+| 実装していない項目 | `position_side` `40164` / `trigger_price` `40112` / `post_only: true` `40113`（成行は `40114`） |
 | 絞り込みの不正な値 | `count` `40006` / `end` `40007` / `end_id` `40008` / `from_id` `40009` / `since` `40022` |
 | 注文の状態 | 見つからない `50009` / 取消済み `50026` / 約定済み `50027` |
 | 口座と制限 | 残高不足 `60001` / 同時未約定 30 件超 `60011` / 一括取消 30 件超 `40015` / 発注停止のペア `70017` |
@@ -165,7 +166,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 
 数量や価格の桁が合わない値と 0 以下の値は、欠落ではなく不正な値として扱います（価格を検査するのは指値だけで、成行注文に付けた `price` は数値として読めるかだけを見ます）。取消（`cancel_order` / `cancel_orders`）では、`pair` が無いときと文字列でないときに `20003` を返します。ここに挙げたのは主なもので、実 API のすべてのエラーコードを実装しているわけではありません。
 
-詳細: fidelity.md の [エラーコード](fidelity.md#エラーコード)、[パラメータの型強制](fidelity.md#パラメータの型強制)、[認証](fidelity.md#認証)、[レート制限](fidelity.md#レート制限)
+詳細: fidelity.md の [エラーコード](fidelity.md#エラーコード)、[発注で受け付けない項目](fidelity.md#発注で受け付けない項目)、[パラメータの型強制](fidelity.md#パラメータの型強制)、[認証](fidelity.md#認証)、[レート制限](fidelity.md#レート制限)
 
 ## 6. private stream
 
@@ -282,7 +283,7 @@ BITBANK_MOCK_CONTROL=1 BITBANK_MOCK_CLOCK=virtual npm run dev   # http://127.0.0
 ## 11. 実装していないもの
 
 - 板と気配。成行の約定価格は直近の終値で、板の厚みは反映しません。
-- 信用取引と証拠金、逆指値などの注文種別、`post_only`、注文の有効期限、注文訂正
+- 信用取引と証拠金、逆指値などの注文種別、`post_only`、注文の有効期限、注文訂正。発注で `position_side`、`trigger_price`、`post_only: true` を指定すると、無視せずエラーを返します。
 - 入出金、複数の口座
 - リクエスト数によるレート制限、サーキットブレーカー
 - PubNub での配信、`spot_order_invalidation`

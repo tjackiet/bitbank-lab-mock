@@ -66,3 +66,25 @@ export function createOrderParamErrorCode(
   }
   return null;
 }
+
+/**
+ * 実装していない項目（信用取引、Post Only、逆指値）の指定に返すコード。黙って落とすと、信用の注文が現物として通る。
+ * 並びは公式のパラメータ表（position_side → post_only → trigger_price）。null と空文字は isMissing() と同じく未指定。
+ */
+export function unsupportedCreateOrderCode(
+  body: Record<string, unknown>,
+  type: "limit" | "market",
+): ErrorCodeValue | null {
+  if (!isMissing(body.position_side)) return ErrorCode.INVALID_POSITION_SIDE;
+  const postOnly = body.post_only;
+  if (!isMissing(postOnly)) {
+    // 文字列の "false" を真偽値として読まない。真と読む実装があり得るので、通すと取り違えを隠す。
+    if (typeof postOnly !== "boolean") return ErrorCode.INVALID_POST_ONLY;
+    // false は既定値と同じで、応答の post_only: false とも食い違わないので通す。
+    if (postOnly) {
+      return type === "limit" ? ErrorCode.INVALID_POST_ONLY : ErrorCode.POST_ONLY_NOT_ALLOWED;
+    }
+  }
+  if (!isMissing(body.trigger_price)) return ErrorCode.INVALID_TRIGGER_PRICE;
+  return null;
+}
